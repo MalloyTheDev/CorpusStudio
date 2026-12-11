@@ -167,7 +167,8 @@ Trustworthy scoring comes from three deterministic-or-human paths (plus the opt-
   (no `{...}` span, or JSON so deeply nested the parser bails) scores **0 with a typed
   reason** (e.g. `no_json_object`, `json_recursion_error`) — never a fabricated pass. Because
   the extraction never trusts unbounded input, an oversized backend response is refused rather
-  than buffered without limit.
+  than buffered without limit, and the `{...}` span search is a linear scan (first `{` to last `}`),
+  so a brace-heavy response cannot stall scoring.
 - **Judge-model scoring** (`metric: "llm_judge"`) — opt-in via
   `eval-run --judge-model <model> [--judge-backend … --judge-base-url … --judge-api-key …]`.
   An evaluator model scores each answer 0–100 with a `rationale` (stored per result). The
