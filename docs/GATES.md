@@ -216,7 +216,11 @@ Current:
 - low-information text detection
 - first-pass synthetic-pattern warnings
 - train/test leakage detection (post-split, non-destructive warning)
-- first-pass PII / secret detection (emails, SSNs, private keys, AWS/API keys, JWTs, Luhn-valid cards)
+- first-pass PII / secret detection (emails, SSNs, private keys, AWS/API keys, JWTs, Luhn-valid cards).
+  API keys and tokens cover legacy `sk-`/`pk-`/`rk-` keys, OpenAI `sk-proj-`/`sk-svcacct-`/`sk-admin-`,
+  Anthropic `sk-ant-api*`/`sk-ant-admin*`, Hugging Face `hf_`, GitHub `github_pat_` and
+  `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, and Slack `xox*-`. Detection, the export gate and `--redact-pii`
+  share one pattern list.
 - token-length outlier detection (IQR-based, using the Unicode-aware token estimate)
 - category-imbalance warnings (low-cardinality field dominated by one value)
 - report-level Evaluation failure summaries (by tag, failure reason, and score band)

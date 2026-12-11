@@ -100,7 +100,8 @@ per-item error isolation, and off-thread document opens.
 **Clean & measure**
 - Quality report: empty rows, exact + normalized duplicates, low-information
   rows, synthetic-pattern warnings with near-duplicate clustering, PII/secret
-  detection (emails, SSNs, private keys, AWS/API keys, JWTs, Luhn-valid cards —
+  detection (emails, SSNs, private keys, AWS/API keys including current OpenAI, Anthropic,
+  Hugging Face and GitHub token formats, JWTs, Luhn-valid cards, all with
   masked samples), token-length outliers, and category-imbalance warnings, with
   project-level quality history.
 - Dataset **debt** ledger (`dataset-debt`): the quality signals, normalized by
