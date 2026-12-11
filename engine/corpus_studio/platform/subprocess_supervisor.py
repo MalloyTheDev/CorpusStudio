@@ -360,7 +360,9 @@ def execute_run_subprocess(
 
     A child that exits without a ``terminal_result`` becomes ``ENVIRONMENT_FAILURE``. The child
     inherits stderr so trainer telemetry cannot fill a parent-owned pipe. A try/finally guarantees the
-    child tree is terminated and reaped on every path. ``worker_argv`` is injectable for tests.
+    child tree is terminated and reaped on every path. ``worker_argv`` is injectable for tests. A
+    ``run_id`` made only of dots raises :class:`ValueError` because it cannot name a run record
+    directory inside ``<out_dir>/runs/``.
     """
     if not math.isfinite(silence_timeout_s) or silence_timeout_s <= 0:
         raise ValueError("silence_timeout_s must be finite and positive")
