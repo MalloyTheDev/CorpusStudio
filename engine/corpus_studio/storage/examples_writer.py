@@ -90,13 +90,19 @@ def single_writer_lock(project_dir: Path | str) -> Iterator[None]:
 def read_existing_lines(project_dir: Path | str) -> list[str]:
     """The existing rows of ``examples.jsonl`` as verbatim JSON strings (trailing
     newline stripped, blank lines dropped). A missing file is an empty list. Row
-    content is preserved exactly - append never reformats already-authored rows."""
+    content is preserved exactly - append never reformats already-authored rows.
+
+    The file is read as ``utf-8-sig``, the same decoding every strict engine reader
+    (``read_jsonl``, the content fingerprint, the gates) applies: a leading BOM from a
+    Windows editor or spreadsheet export is not row content, so it must not end up on
+    row 1, where ``examples-list`` and ``examples-clean`` would reject it as invalid
+    JSON (issue #878). Writers never emit a BOM, so a rewrite drops it."""
 
     path = examples_path(project_dir)
     if not path.exists():
         return []
     lines: list[str] = []
-    with path.open("r", encoding="utf-8") as handle:
+    with path.open("r", encoding="utf-8-sig") as handle:
         for raw in handle:
             stripped = raw.rstrip("\n").rstrip("\r")
             if stripped.strip() == "":
