@@ -9,7 +9,6 @@ even though they may not generate trainable rows.
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 
 from corpus_studio.arena.models import (
@@ -18,6 +17,7 @@ from corpus_studio.arena.models import (
     build_model_summaries,
 )
 from corpus_studio.model_backends.base import BackendGenerateRequest, ModelBackend
+from corpus_studio.model_backends.output_json import widest_json_span
 from corpus_studio.model_backends.retry import BACKEND_ERROR_TYPES, format_backend_error
 from corpus_studio.providers.policy import ProviderPolicy, authorize_evaluation
 
@@ -44,11 +44,11 @@ def build_judge_prompt(prompt_text: str, candidates: dict[str, str]) -> str:
 
 
 def _extract_json(text: str) -> dict[str, Any] | None:
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if not match:
+    span = widest_json_span(text)
+    if span is None:
         return None
     try:
-        parsed = json.loads(match.group(0))
+        parsed = json.loads(span)
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) else None
