@@ -564,8 +564,30 @@ _PII_PRIVATE_KEY_RE = re.compile(
     rf"|-----END {_PEM_PRIVATE_KEY_LABEL}-----",
     re.DOTALL,
 )
+# API keys and access tokens. One pattern backs detection, the export gate, the quality/debt reports
+# and --redact-pii (all iterate _PII_PATTERNS), so a format added here is caught and masked everywhere.
+# Each alternative is anchored on a vendor prefix plus a minimum body length, which keeps precision
+# high. The newer formats carry "-" or "_" inside the body, so they end with a negative lookahead
+# instead of \b: a key ending in "-" or "_" is then matched (and masked) in full rather than losing
+# its last characters to backtracking.
+#   legacy sk-/pk-/rk-   sk-<16+ alphanumerics>
+#   OpenAI scoped        sk-proj-, sk-svcacct-, sk-admin-
+#   Anthropic            sk-ant-api03-, sk-ant-admin01- (prefix, two-digit version, then the body)
+#   Hugging Face         hf_<30+ alphanumerics>
+#   GitHub fine-grained  github_pat_<60+ word characters>
+#   GitHub classic       ghp_ (personal), gho_ (OAuth), ghu_ (user-to-server), ghs_ (server-to-server),
+#                        ghr_ (refresh)
+#   Slack                xoxb-, xoxa-, xoxp-, xoxr-, xoxs-
+_API_KEY_BODY_END = r"(?![A-Za-z0-9_-])"
 _PII_API_KEY_RE = re.compile(
-    r"\b(?:sk|pk|rk)-[A-Za-z0-9]{16,}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bghp_[A-Za-z0-9]{20,}\b"
+    r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}" + _API_KEY_BODY_END
+    + r"|\bsk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{20,}" + _API_KEY_BODY_END
+    + r"|\b(?:sk|pk|rk)-[A-Za-z0-9]{16,}\b"
+    + r"|\bxox[baprs]-[A-Za-z0-9-]{10,}\b"
+    + r"|\bhf_[A-Za-z0-9]{30,}\b"
+    + r"|\bgithub_pat_[A-Za-z0-9_]{60,}\b"
+    + r"|\bghp_[A-Za-z0-9]{20,}\b"
+    + r"|\bgh[ousr]_[A-Za-z0-9]{30,}\b"
 )
 _PII_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b")
 _PII_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
