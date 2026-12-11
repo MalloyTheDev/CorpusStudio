@@ -700,6 +700,18 @@ def _resolved_batching(run_plan: dict) -> tuple[int, int]:
     return cfg.micro_batch_size, cfg.gradient_accumulation_steps
 
 
+def _option_lower_bound(option: object) -> object:
+    """Return the numeric lower bound (min) a typer option enforces, on either typer generation.
+
+    Newer typer (0.29.3 in CI) ships its own vendored click and stores the range on the option
+    itself as ``option.min``. Older click-based typer stores it on the parameter type, a
+    ``click.IntRange``, as ``option.type.min``. Returns None when no bound is declared.
+    """
+    if hasattr(option, "min"):
+        return getattr(option, "min", None)
+    return getattr(getattr(option, "type", None), "min", None)
+
+
 @pytest.mark.parametrize("flag", ["--micro-batch-size", "--gradient-accumulation-steps"])
 def test_platform_plan_batching_flags_appear_in_help(flag):
     from typer.main import get_command
@@ -709,9 +721,9 @@ def test_platform_plan_batching_flags_appear_in_help(flag):
     option = next(
         parameter for parameter in platform_plan_command.params if flag in parameter.opts
     )
-    # the option is exposed with help text and a positivity floor (click range min=1)
+    # the option is exposed with help text and a positivity floor (range min=1)
     assert (option.help or "").strip()
-    assert getattr(option.type, "min", None) == 1
+    assert _option_lower_bound(option) == 1
 
 
 @pytest.mark.parametrize("flag", ["--micro-batch-size", "--gradient-accumulation-steps"])
