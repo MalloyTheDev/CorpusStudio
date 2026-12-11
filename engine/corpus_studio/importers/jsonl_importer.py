@@ -4,7 +4,7 @@ import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 # orjson is a declared-but-OPTIONAL accelerator (see pyproject.toml). When it is
 # importable we use it on the hot per-line path (several times faster on large
@@ -31,8 +31,10 @@ class JsonlLine:
 
     Exactly one of the parse outcomes is meaningful: when ``error`` is ``None``
     the line decoded and ``value`` holds the JSON value (any type); when
-    ``error`` is set it is a human-readable ``"Invalid JSON: ..."`` reason and
-    ``value`` is ``None``.
+    ``error`` is set it is a human-readable reason and ``value`` is ``None``:
+    ``"Invalid UTF-8: ..."`` for a line whose bytes are not UTF-8, otherwise
+    ``"Invalid JSON: ..."``. An undecodable line's ``raw`` text carries U+FFFD
+    in place of each invalid byte, so a preview or quarantine can still show it.
 
     Object-shape validation (a dataset row must be a JSON *object*) is left to
     the caller on purpose: strict readers raise on a non-object line while the
@@ -51,18 +53,53 @@ class JsonlLine:
         return self.error is None
 
 
+def _physical_lines(handle: IO[bytes]) -> Iterator[bytes]:
+    """Split a binary stream into physical lines with text mode's universal-newline rules.
+
+    Only ``\\n``, ``\\r`` and ``\\r\\n`` end a line, exactly as for a file opened in text mode (and as in
+    :func:`_universal_lines`). The bytes pass through a ``latin-1`` text layer, which maps every byte to
+    one code point and back without loss and can never fail, so splitting happens BEFORE any UTF-8
+    decoding. That is safe because ``\\r`` and ``\\n`` never occur inside a multi-byte UTF-8 sequence. The
+    yielded line keeps its terminator, normalized to ``\\n``; the stream is read incrementally.
+    """
+
+    text = io.TextIOWrapper(handle, encoding="latin-1", newline=None)
+    try:
+        for line in text:
+            yield line.encode("latin-1")
+    finally:
+        # Leave closing the underlying handle to its owner.
+        text.detach()
+
+
 def iter_jsonl(path: Path) -> Iterator[JsonlLine]:
     """Stream a JSONL file leniently, one :class:`JsonlLine` per non-blank line.
 
     This is the single shared reader primitive. It defines — once — that the
-    file is read as ``utf-8-sig`` (tolerating a leading BOM from Excel/Windows
-    exports), that blank/whitespace-only lines are skipped, and that a malformed
-    line is reported (never raised) so tolerant callers can collect every bad
-    line in one pass. It intentionally does NOT reject non-object rows; that is
+    file is UTF-8 with an optional leading BOM (Excel/Windows exports) that is
+    tolerated on line 1 only, that lines end at ``\\n``, ``\\r`` or ``\\r\\n``, that
+    blank/whitespace-only lines are skipped, and that a malformed line is
+    reported (never raised) so tolerant callers can collect every bad line in
+    one pass. Each line is decoded on its own, so one invalid UTF-8 byte makes
+    that line an ``Invalid UTF-8`` error instead of aborting the whole read
+    (issue #878). It intentionally does NOT reject non-object rows; that is
     the caller's policy.
     """
-    with path.open("r", encoding="utf-8-sig") as f:
-        for line_number, line in enumerate(f, start=1):
+    with path.open("rb") as handle:
+        for line_number, raw_bytes in enumerate(_physical_lines(handle), start=1):
+            if line_number == 1 and raw_bytes.startswith(codecs.BOM_UTF8):
+                raw_bytes = raw_bytes[len(codecs.BOM_UTF8) :]
+            try:
+                line = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                # Never blank: each invalid byte shows as U+FFFD, which is not whitespace.
+                yield JsonlLine(
+                    line_number,
+                    raw_bytes.decode("utf-8", errors="replace"),
+                    None,
+                    f"Invalid UTF-8: {exc.reason} at byte {exc.start} of the line",
+                )
+                continue
             if not line.strip():
                 continue
             try:
@@ -142,7 +179,9 @@ def read_jsonl_bytes(content: bytes) -> Iterator[dict[str, Any]]:
     """Strictly parse already-stabilized JSONL bytes without reopening a mutable path.
 
     Rows, blank-line skipping, line numbers and JSON error wording match :func:`read_jsonl` over a file
-    holding the same bytes, so a dataset that planning accepted parses identically at execution.
+    holding the same bytes, so a dataset that planning accepted parses identically at execution. The
+    one difference is invalid UTF-8: this reader rejects the whole buffer with its byte offset, where
+    :func:`read_jsonl` names the offending line ("line N: Invalid UTF-8: ...").
     """
 
     for line_number, line in enumerate(_universal_lines(content), start=1):
