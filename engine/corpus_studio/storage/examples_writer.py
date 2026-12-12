@@ -31,6 +31,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
+from corpus_studio.importers.jsonl_importer import physical_lines
+
+
+class ExamplesEncodingError(ValueError):
+    """An existing example cannot be decoded without changing its bytes."""
+
+
 EXAMPLES_FILENAME = "examples.jsonl"
 _LOCK_SUFFIX = ".lock"
 
@@ -102,8 +109,14 @@ def read_existing_lines(project_dir: Path | str) -> list[str]:
     if not path.exists():
         return []
     lines: list[str] = []
-    with path.open("r", encoding="utf-8-sig") as handle:
-        for raw in handle:
+    with path.open("rb") as handle:
+        for number, payload in enumerate(physical_lines(handle), start=1):
+            try:
+                raw = payload.decode("utf-8-sig" if number == 1 else "utf-8")
+            except UnicodeDecodeError as exc:
+                raise ExamplesEncodingError(
+                    f"{path.name} line {number}: Invalid UTF-8: {exc.reason}"
+                ) from exc
             stripped = raw.rstrip("\n").rstrip("\r")
             if stripped.strip() == "":
                 continue

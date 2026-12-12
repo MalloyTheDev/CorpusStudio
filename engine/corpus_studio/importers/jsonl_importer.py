@@ -53,7 +53,7 @@ class JsonlLine:
         return self.error is None
 
 
-def _physical_lines(handle: IO[bytes]) -> Iterator[bytes]:
+def physical_lines(handle: IO[bytes]) -> Iterator[bytes]:
     """Split a binary stream into physical lines with text mode's universal-newline rules.
 
     Only ``\\n``, ``\\r`` and ``\\r\\n`` end a line, exactly as for a file opened in text mode (and as in
@@ -86,7 +86,7 @@ def iter_jsonl(path: Path) -> Iterator[JsonlLine]:
     the caller's policy.
     """
     with path.open("rb") as handle:
-        for line_number, raw_bytes in enumerate(_physical_lines(handle), start=1):
+        for line_number, raw_bytes in enumerate(physical_lines(handle), start=1):
             if line_number == 1 and raw_bytes.startswith(codecs.BOM_UTF8):
                 raw_bytes = raw_bytes[len(codecs.BOM_UTF8) :]
             try:

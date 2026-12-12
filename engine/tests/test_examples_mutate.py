@@ -9,6 +9,7 @@ reconstructs the exact pre-mutation dataset.
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from corpus_studio.cli import app
@@ -146,3 +147,43 @@ def test_edit_invalid_json_refused(tmp_path: Path):
     assert result.exit_code == 1
     assert "not valid JSON" in result.output
     assert _rows(project) == before
+
+
+@pytest.mark.parametrize(
+    ("command", "options"),
+    [
+        ("examples-list", []),
+        ("examples-clean", ["--dedupe", "--in-place"]),
+        ("examples-edit", ["--row", "1", "--to", json.dumps(ROWS[2])]),
+        ("examples-delete", ["--row", "1"]),
+    ],
+)
+def test_bad_utf8_reports_physical_line_without_rewriting(tmp_path: Path, command, options):
+    project = _project(tmp_path)
+    path = examples_path(project)
+    original = b'\xef\xbb\xbf{"instruction":"a","output":"b"}\r\n\r{"bad":"\xff"}\n'
+    path.write_bytes(original)
+
+    result = runner.invoke(app, [command, str(project), *options, "--json"])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "line 3: Invalid UTF-8" in result.stderr
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("command", ["examples-append", "import-commit"])
+def test_bad_existing_utf8_prevents_append(tmp_path: Path, command):
+    project = _project(tmp_path)
+    path = examples_path(project)
+    original = path.read_bytes() + b'{"bad":"\xff"}\n'
+    path.write_bytes(original)
+    source = tmp_path / "staging.jsonl"
+    source.write_text(json.dumps(ROWS[0]) + "\n", encoding="utf-8")
+
+    result = runner.invoke(app, [command, str(project), "--from", str(source), "--json"])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "line 5: Invalid UTF-8" in result.stderr
+    assert path.read_bytes() == original

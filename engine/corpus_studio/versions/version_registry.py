@@ -166,8 +166,8 @@ def fingerprint_dataset(examples_path: Path | str) -> tuple[str | None, int]:
             digest.update(exact_row_signature(row).encode("utf-8"))
             count += 1
     except (OSError, ValueError, RecursionError):
-        # ValueError covers a malformed line (json.JSONDecodeError) and bad bytes
-        # (UnicodeDecodeError); RecursionError covers pathologically nested JSON.
+        # read_jsonl raises ValueError for malformed JSON and invalid UTF-8.
+        # RecursionError covers pathologically nested JSON.
         # An unreadable dataset yields no fingerprint, never a partial/wrong one.
         return None, 0
     return digest.hexdigest(), count
