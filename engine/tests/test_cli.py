@@ -28,6 +28,20 @@ def test_schemas_command_lists_builtin_schemas():
     assert "instruction" in {schema["id"] for schema in schemas}
 
 
+def test_new_project_rejects_a_non_slug_id_on_one_line(tmp_path: Path):
+    result = runner.invoke(
+        app,
+        ["new-project", "My Project", "My Project", "instruction", "--root", str(tmp_path)],
+    )
+    assert result.exit_code == 1
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    message = result.stderr.strip() or result.output.strip()
+    assert "\n" not in message
+    assert "Traceback" not in result.output
+    assert message.startswith("Project id must start with a lowercase letter or digit")
+    assert not (tmp_path / "My Project").exists()
+
+
 def test_new_project_command_creates_project_files(tmp_path: Path):
     result = runner.invoke(
         app,

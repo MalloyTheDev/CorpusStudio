@@ -267,6 +267,15 @@ _SEAL_SPAWN = (
     "tests/test_subprocess_variant_admission.py::"
     "test_parent_refuses_a_broken_variant_seal_before_spawn"
 )
+_MAX_STEPS_PROOF = (
+    "tests/test_platform_run_max_steps.py::"
+    "test_platform_run_refuses_an_unequal_max_steps_for_every_variant"
+)
+_MAX_STEPS_NOTE = (
+    "platform-run refuses an unequal --max-steps before dispatch, in-process and under "
+    "--subprocess. build_lane_runner does not forward the flag to this runner, so the check "
+    "lives in the CLI, before the runner is built."
+)
 _ACCEPT_ECHO = (
     "tests/test_subprocess_variant_admission.py::"
     "test_parent_binds_run_accepted_to_the_dispatched_variant"
@@ -537,23 +546,16 @@ MATRIX: dict[str, dict[str, Cell]] = {
     "max-steps": {
         _SFT: Cell(
             Status.ENFORCED,
-            "Asserted equal to the sealed schedule on both paths, before the trainer is called.",
-            proof=(
-                "tests/test_platform_runners.py::"
-                "test_max_steps_override_is_refused_without_calling_the_trainer"
-            ),
+            "platform-run refuses an unequal --max-steps before dispatch, in-process and under "
+            "--subprocess. The adapter SFT runner still asserts the same rule when constructed "
+            "directly.",
+            proof=_MAX_STEPS_PROOF,
         ),
-        _DPO: Cell(
-            Status.GAP,
-            "The subprocess parent refuses an unequal override, but build_lane_runner forwards "
-            "max_steps only to the SFT runner and execute_run has no such parameter, so the "
-            "default in-process path discards it silently.",
-            issue=920,
-        ),
-        _RM: Cell(Status.GAP, "Same silent in-process drop.", issue=920),
-        _RL: Cell(Status.GAP, "Same silent in-process drop.", issue=920),
-        _FFT: Cell(Status.GAP, "Same silent in-process drop.", issue=920),
-        _PT: Cell(Status.GAP, "Same silent in-process drop.", issue=920),
+        _DPO: Cell(Status.ENFORCED, _MAX_STEPS_NOTE, proof=_MAX_STEPS_PROOF),
+        _RM: Cell(Status.ENFORCED, _MAX_STEPS_NOTE, proof=_MAX_STEPS_PROOF),
+        _RL: Cell(Status.ENFORCED, _MAX_STEPS_NOTE, proof=_MAX_STEPS_PROOF),
+        _FFT: Cell(Status.ENFORCED, _MAX_STEPS_NOTE, proof=_MAX_STEPS_PROOF),
+        _PT: Cell(Status.ENFORCED, _MAX_STEPS_NOTE, proof=_MAX_STEPS_PROOF),
     },
     "seal-inproc": {
         _SFT: Cell(Status.ENFORCED, "One binding-generic check covers every variant.", proof=_SEAL_INPROC),

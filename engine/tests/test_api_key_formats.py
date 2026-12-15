@@ -11,6 +11,7 @@ shape, so no literal in this file looks like a live credential to a secret scann
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -108,3 +109,26 @@ def test_near_misses_are_not_flagged(text: str) -> None:
     assert _PII_API_KEY_RE.findall(text) == []
     report = build_basic_quality_report([{"text": text}])
     assert "api_key" not in {finding.kind for finding in report.pii_findings}
+
+
+def test_hyphenated_slug_is_not_an_api_key() -> None:
+    text = "Open sk-admin-dashboard-settings-page for details"
+    assert _PII_API_KEY_RE.findall(text) == []
+    report = build_basic_quality_report([{"text": text}])
+    assert "api_key" not in {finding.kind for finding in report.pii_findings}
+
+
+@pytest.mark.parametrize("name", sorted(ALL_KEYS))
+def test_key_directly_after_cjk_text_is_flagged(name: str) -> None:
+    key = ALL_KEYS[name]
+    text = "密钥" + key
+    assert _PII_API_KEY_RE.findall(text) == [key]
+
+
+def test_api_key_scan_of_a_long_slug_stays_fast() -> None:
+    # One prefix plus a long hyphenated body with no digit. A quadratic rescan
+    # of that body would blow this bound; a single pass does not.
+    blob = "sk-admin-" + ("ab-" * 20000)
+    started = time.perf_counter()
+    assert _PII_API_KEY_RE.search(blob) is None
+    assert time.perf_counter() - started < 0.5

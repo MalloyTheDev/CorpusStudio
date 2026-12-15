@@ -495,6 +495,45 @@ def platform_profiles(
         typer.echo(f"  {signature[:12]}...  {gpu:<24}  {readiness}")
 
 
+def _refuse_max_steps_override(plan: Any, out_dir: Optional[Path]) -> None:
+    """Refuse a --max-steps value that is not the sealed schedule, then exit 1.
+
+    The subprocess parent already refuses this before spawn. The default path is
+    in-process, and build_lane_runner forwards the flag only to the adapter SFT
+    runner, so the same refusal has to happen here, before either path dispatches,
+    for every sealed variant. Echo plans have no sealed schedule and never reach
+    this function.
+    """
+    from datetime import datetime, timezone
+
+    from corpus_studio.platform.common import new_uuid7_id
+    from corpus_studio.platform.enums import FailureTaxonomy
+    from corpus_studio.platform.subprocess_supervisor import (  # noqa: PLC0415
+        MAX_STEPS_OVERRIDE_MESSAGE,
+        MAX_STEPS_OVERRIDE_REMEDIATION,
+        _failed_manifest,
+    )
+    from corpus_studio.platform.supervisor import run_record_directory, write_run_manifest
+
+    now = datetime.now(timezone.utc).isoformat()
+    run_id = new_uuid7_id("run")
+    manifest = _failed_manifest(
+        plan,
+        run_id,
+        taxonomy=FailureTaxonomy.UNSUPPORTED_CONFIGURATION,
+        message=MAX_STEPS_OVERRIDE_MESSAGE,
+        target=plan.backend_ref.id,
+        started=now,
+        finished=now,
+        out_dir=None if out_dir is None else str(out_dir),
+        remediation=MAX_STEPS_OVERRIDE_REMEDIATION,
+    )
+    if out_dir is not None:
+        write_run_manifest(manifest, run_record_directory(out_dir, run_id))
+    typer.echo(manifest.model_dump_json(indent=2))
+    raise typer.Exit(1)
+
+
 @app.command("platform-run")
 def platform_run(
     plan_path: Optional[Path] = typer.Argument(
@@ -610,6 +649,24 @@ def platform_run(
     else:
         typer.echo("Provide a RunPlan path argument, or pass --demo.", err=True)
         raise typer.Exit(2)
+
+    # Before lane selection, so a lane that is not yet executable (on-policy RL) still
+    # refuses an unequal cap instead of dropping it on the way to a different refusal.
+    # A plan with more than one execution authority falls through: the supervisor
+    # already classifies that, and this check has no single schedule to compare.
+    if max_steps is not None:
+        from corpus_studio.platform.execution_config import (  # noqa: PLC0415
+            ExecutionConfigurationError,
+            resolved_execution_binding,
+        )
+
+        try:
+            binding = resolved_execution_binding(plan)
+        except ExecutionConfigurationError:
+            binding = None
+        else:
+            if binding is not None and max_steps != binding.config.schedule.max_steps:
+                _refuse_max_steps_override(plan, out_dir)
 
     if runner_name == "auto":
         from corpus_studio.platform.execution_config import (  # noqa: PLC0415
@@ -3095,11 +3152,13 @@ def new_project(project_id: str, name: str, schema: str, root: Optional[Path] = 
         raise typer.Exit(code=1) from exc
 
     project_root = root or _repo_relative_path("CORPUS_STUDIO_DATA_DIR", Path("data") / "projects")
-    project = DatasetProject(id=project_id, name=name, schema_id=schema)
-
     try:
+        project = DatasetProject(id=project_id, name=name, schema_id=schema)
         path = create_project(project_root, project)
     except FileExistsError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    except (ValueError, ValidationError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
 
@@ -3645,13 +3704,21 @@ def examples_list(
     valid JSON is surfaced with a parse_error (never silently skipped). Read-only.
     """
 
-    from corpus_studio.storage.examples_writer import examples_path, read_examples_page
+    from corpus_studio.storage.examples_writer import (
+        ExamplesDecodeError,
+        examples_path,
+        read_examples_page,
+    )
 
     if not project_dir.is_dir():
         typer.echo(f"Project directory '{project_dir}' does not exist.", err=True)
         raise typer.Exit(code=1)
 
-    total, rows = read_examples_page(project_dir, offset=offset, limit=limit)
+    try:
+        total, rows = read_examples_page(project_dir, offset=offset, limit=limit)
+    except ExamplesDecodeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
     result = {
         "examples_path": str(examples_path(project_dir)),
         "total": total,
@@ -3724,6 +3791,7 @@ def _apply_examples_mutation(
     is no dataset, if the current dataset is unreadable, if a restorable undo cannot be captured or
     verified, or if ``transform`` rejects the address (it raises :class:`_ExamplesMutationError`)."""
     from corpus_studio.storage.examples_writer import (
+        ExamplesDecodeError,
         ExamplesLockedError,
         examples_path,
         read_existing_lines,
@@ -3740,7 +3808,10 @@ def _apply_examples_mutation(
         )
     try:
         with single_writer_lock(project_dir):
-            existing = read_existing_lines(project_dir)
+            try:
+                existing = read_existing_lines(project_dir)
+            except ExamplesDecodeError as exc:
+                raise _ExamplesMutationError(str(exc)) from exc
             # Compute the result FIRST so a bad address refuses before any undo/version churn.
             new_lines = transform(existing)
             # Lock order: the writer lock (held) BEFORE the version-store lock taken inside.
@@ -3982,7 +4053,11 @@ def examples_clean(
     undo_version_id restores the prior dataset. Refuses if the dataset is unreadable (nothing changed).
     """
     from corpus_studio.exporters.cleaning import CleanResult, clean_rows
-    from corpus_studio.storage.examples_writer import examples_path, read_existing_lines
+    from corpus_studio.storage.examples_writer import (
+        ExamplesDecodeError,
+        examples_path,
+        read_existing_lines,
+    )
 
     if not project_dir.is_dir():
         typer.echo(f"Project directory '{project_dir}' does not exist.", err=True)
@@ -3997,7 +4072,7 @@ def examples_clean(
     # Preview on the current dataset (read-only). A malformed row refuses here, before any mutation.
     try:
         current_rows = _parse_example_lines(read_existing_lines(project_dir))
-    except _ExamplesMutationError as exc:
+    except (_ExamplesMutationError, ExamplesDecodeError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
     _, preview = clean_rows(
