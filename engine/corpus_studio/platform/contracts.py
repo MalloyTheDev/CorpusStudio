@@ -114,6 +114,11 @@ from .enums import (
 )
 
 _ID = r"^[A-Za-z0-9._-]+$"
+# Ids that also name an on-disk record (a run's ``<out>/runs/<run_id>/`` directory, an artifact's
+# record): the same alphabet, but at least one character must not be a dot, because ``.`` and ``..``
+# as a path component name the parent folder, not a new record (issue #908). Written without
+# lookaround so every JSON Schema / regex engine that reads the exported contracts accepts it.
+_RECORD_ID = r"^[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*$"
 # Exact full lowercase-hex git object name (the research required_git_ancestor floor). Kept local to
 # avoid importing build_provenance (which imports contracts) - same canonical form both modules enforce.
 GIT_SHA1_PATTERN = r"^[0-9a-f]{40}$"
@@ -5872,7 +5877,7 @@ class ArtifactManifest(ContractModel):
     moves/copies/deletes the underlying weights — the manifest only references + re-checks them."""
 
     contract_version: CONTRACT_VERSION_LITERAL = "1.0.0"
-    artifact_id: str = Field(pattern=_ID)
+    artifact_id: str = Field(pattern=_RECORD_ID)
     producer_run_ref: Ref
     created_at: str | None = None
     updated_at: str | None = None
@@ -6682,7 +6687,7 @@ class RunManifest(ContractModel):
     interrupted)."""
 
     contract_version: CONTRACT_VERSION_LITERAL = "1.0.0"
-    run_id: str = Field(pattern=_ID)
+    run_id: str = Field(pattern=_RECORD_ID)
     plan_ref: Ref
     environment_ref: Ref | None = None
     dataset_ref: Ref | None = None

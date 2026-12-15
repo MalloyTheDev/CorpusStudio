@@ -13,12 +13,12 @@ Two scorers produce the automatic per-example ``score``:
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from typing import Protocol
 
 from corpus_studio.evaluation.scoring import score_text_overlap
 from corpus_studio.model_backends.base import BackendGenerateRequest, ModelBackend
+from corpus_studio.model_backends.output_json import widest_json_span
 from corpus_studio.providers.policy import ProviderPolicy, ProviderPolicyError, authorize_evaluation
 from corpus_studio.schemas.base import DatasetSchema
 from corpus_studio.validators.basic_validator import validate_example_fields_against
@@ -62,12 +62,17 @@ def _extract_json_object(text: str) -> tuple[dict | None, str]:
         if stripped[:4].lower() == "json":
             stripped = stripped[4:]
         stripped = stripped.strip()
-    for candidate in (stripped, None):
-        if candidate is None:
-            match = re.search(r"\{.*\}", text, re.DOTALL)
-            if match is None:
+    # Two attempts, tracked by position rather than string identity: slicing a str can return the SAME
+    # object when the span covers the whole text, so an ``is stripped`` check misread an invalid
+    # whole-text span as "try again" and reported no_json_object instead of json_parse_error.
+    for is_whole_text in (True, False):
+        if is_whole_text:
+            candidate = stripped
+        else:
+            span = widest_json_span(text)
+            if span is None:
                 return None, "no_json_object"
-            candidate = match.group(0)
+            candidate = span
         try:
             parsed = json.loads(candidate)
         except RecursionError:
@@ -75,7 +80,7 @@ def _extract_json_object(text: str) -> tuple[dict | None, str]:
             # RuntimeError, NOT a JSONDecodeError) - measured 0, never a crash that aborts the batch.
             return None, "json_recursion_error"
         except json.JSONDecodeError as exc:
-            if candidate is stripped:
+            if is_whole_text:
                 continue  # fall through to the widest-{...} span
             return None, f"json_parse_error: {exc.msg}"
         return (parsed, "") if isinstance(parsed, dict) else (None, "not_a_json_object")
@@ -207,10 +212,10 @@ def parse_eval_judgment(text: str) -> ScoreResult:
     crashing the run — a judge that returns prose is a visible signal, not a hard error.
     """
 
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if match is not None:
+    span = widest_json_span(text)
+    if span is not None:
         try:
-            data = json.loads(match.group(0))
+            data = json.loads(span)
         except (json.JSONDecodeError, RecursionError):
             # a JSONDecodeError OR a deeply-nested payload that overflows the json scanner (RecursionError
             # is a RuntimeError, not a JSONDecodeError) -> unparseable, never a crash that aborts the run.

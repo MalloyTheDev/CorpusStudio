@@ -100,7 +100,8 @@ per-item error isolation, and off-thread document opens.
 **Clean & measure**
 - Quality report: empty rows, exact + normalized duplicates, low-information
   rows, synthetic-pattern warnings with near-duplicate clustering, PII/secret
-  detection (emails, SSNs, private keys, AWS/API keys, JWTs, Luhn-valid cards —
+  detection (emails, SSNs, private keys, AWS/API keys including current OpenAI, Anthropic,
+  Hugging Face and GitHub token formats, JWTs, Luhn-valid cards, all with
   masked samples), token-length outliers, and category-imbalance warnings, with
   project-level quality history.
 - Dataset **debt** ledger (`dataset-debt`): the quality signals, normalized by
@@ -315,7 +316,7 @@ per-item error isolation, and off-thread document opens.
   behind #860 to #863 (a lane added by copying an older one, silently dropping a guarantee). An
   `ENFORCED` cell's proof is resolved by importing the test module and reading its real
   `parametrize` marks, so a lane dropped from a proof's lane list fails the matrix instead of quietly
-  voiding the cell.   Current non-`ENFORCED` cells, all tracked: adapter SFT export-tree ordering
+  voiding the cell. Current non-`ENFORCED` cells, all tracked: adapter SFT export-tree ordering
   (#918), formatter identity unchecked on the DPO/reward/on-policy RL/full-parameter SFT lanes
   (#919), pretraining sealed corpus and architecture hashes unverified (#921), pretraining
   precision/attention/placement sealed but not lowered (#922), and four guarantees enforced in

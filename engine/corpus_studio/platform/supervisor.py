@@ -72,15 +72,34 @@ def _now_iso() -> str:
 
 
 def _sanitize_id(value: str) -> str:
-    """Coerce an arbitrary string into a value matching ``RunManifest.run_id`` (``_ID``)."""
+    """Coerce an arbitrary string into a value matching ``RunManifest.run_id`` (``_RECORD_ID``).
+
+    Unsafe characters become ``-``; an id that cleans to nothing becomes ``run``. An id that cleans to
+    dots only (``.``, ``..``, ...) is REFUSED with ``ValueError``: as a path component it names the
+    runs folder itself or its parent, so the run record would land outside ``<out>/runs/<id>/`` and
+    overwrite the output root's own ``RunManifest.json`` / ``RunEvents.jsonl`` (issue #908). There is
+    no faithful safe spelling of such an id, so it is refused rather than silently renamed."""
     cleaned = _ID_UNSAFE.sub("-", value).strip("-")
+    if cleaned and not cleaned.strip("."):
+        raise ValueError(
+            f"run id {value!r} consists only of dots and cannot name a run record directory"
+        )
     return cleaned or "run"
 
 
 def run_record_directory(root: str | Path, run_id: str) -> Path:
-    """Return the collision-free platform record directory for one immutable run instance."""
+    """Return the collision-free platform record directory for one immutable run instance.
 
-    return Path(root) / "runs" / _sanitize_id(run_id)
+    The result is always exactly one path component below ``<root>/runs``; an id that would resolve
+    anywhere else raises ``ValueError`` (see :func:`_sanitize_id`)."""
+
+    runs_root = Path(root) / "runs"
+    record_dir = runs_root / _sanitize_id(run_id)
+    # Defense in depth: the sanitized id has no separators and is not all dots, so this cannot fail
+    # today. It keeps the containment guarantee explicit if the id rules ever change.
+    if record_dir.parent != runs_root or record_dir.name in {"", ".", ".."}:
+        raise ValueError(f"run id {run_id!r} does not resolve to a directory inside {runs_root}")
+    return record_dir
 
 
 # --------------------------------------------------------------------------------------------------
@@ -932,7 +951,9 @@ def execute_run(
     ``failed`` / ``FAIL`` (the supervisor never leaks a runner crash). Every invocation mints a fresh
     UUIDv7 run identity unless a test/integration caller supplies one. With ``out_dir`` the manifest
     is written atomically to ``<out_dir>/runs/<run_id>/RunManifest.json``. Events are appended to the
-    returned list and, if ``sink`` is given, forwarded to it live."""
+    returned list and, if ``sink`` is given, forwarded to it live. Raises :class:`ValueError` before
+    anything is written when ``run_id`` consists only of dots, since it could not name a run record
+    directory inside ``<out_dir>/runs/``."""
     rid = _sanitize_id(run_id or new_uuid7_id("run"))
     cancel = cancel or CancelToken()
     events: list[RunEvent] = []
