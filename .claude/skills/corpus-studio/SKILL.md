@@ -46,13 +46,17 @@ Load only what the task activates - a doc typo does not need host, GPU, or resea
 From `engine/` with the project venv:
 
 ```bash
-.venv/bin/python -m ruff check corpus_studio tests
-.venv/bin/python -m mypy corpus_studio
-.venv/bin/python -m pytest -q --no-header --basetemp=.pytest_tmp
+.venv/bin/ruff check .
+.venv/bin/mypy
+.venv/bin/mypy --platform win32
+.venv/bin/pytest --cov=corpus_studio --cov-report=term-missing
 ```
 
-CI runs the same on Linux + Python 3.11 with `--cov=corpus_studio` (coverage floor **88%** - never weaken
-it) plus the web/contract job. Do not report "done" on red; if tests fail, say so with the output.
+Those are the Linux CI console scripts (`engine-tests.yml`). Do not substitute `python -m pytest`
+or `PYTHONPATH=.`: both put `engine/` on `sys.path`, so a `tests.` import passes locally and fails
+CI at collection. The coverage floor is **88%** (`[tool.coverage.report] fail_under`, applied
+whenever `--cov` is set) - never weaken it. CI also passes `--cov-report=xml` for the upload job.
+The web/contract job runs as well. Do not report "done" on red; if tests fail, say so with the output.
 
 ## Non-negotiable invariants (AGENTS.md is the authority; one-liners here)
 
