@@ -40,7 +40,7 @@ cp .env.example .env
 cd engine
 python3 -m venv .venv            # first time only
 .venv/bin/python -m pip install -e '.[dev]'
-.venv/bin/python -m pytest -q --no-header --basetemp=.pytest_tmp
+# then the verify gate below
 ```
 
 Heavy training deps are opt-in (`pip install -e '.[train]'`) and never imported by the core.
@@ -52,12 +52,21 @@ Optional accuracy extras: `[tokenizer]`, `[model-tokenizer]`, `[parquet]`. The w
 From `engine/` with the venv:
 
 ```bash
-.venv/bin/python -m ruff check corpus_studio tests
-.venv/bin/python -m mypy corpus_studio
-.venv/bin/python -m pytest -q --no-header --basetemp=.pytest_tmp --cov=corpus_studio --cov-fail-under=88
+.venv/bin/ruff check .
+.venv/bin/mypy
+.venv/bin/mypy --platform win32
+.venv/bin/pytest --cov=corpus_studio --cov-report=term-missing
 ```
 
-CI runs on **Linux / Python 3.11** with the same coverage floor (**88%**), plus the web build
+These are the console scripts the Linux CI job runs. `python -m pytest` and `PYTHONPATH=.` put
+`engine/` on `sys.path`, so a `tests.` import passes locally and fails CI at collection time.
+The 88% floor is `[tool.coverage.report] fail_under` and applies whenever `--cov` is set. CI also
+passes `--cov-report=xml` for the coverage-upload job; that file is not part of the pass/fail
+gate. `--basetemp=.pytest_tmp` is an optional local convenience and does not change import
+resolution. The Windows job runs `pytest -q --no-header` without coverage; the floor is enforced
+once, on Linux.
+
+CI runs on **Linux / Python 3.11** with that gate, plus the web build
 (`.github/workflows/web.yml`) and CodeQL (Python). Do not report "done" on red.
 
 ## Contracts are the boundary

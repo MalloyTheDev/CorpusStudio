@@ -238,8 +238,11 @@ permanently restores the ordinary `--timeout` silence rule. Heartbeats extend ne
 
 The runner lane is part of the execution boundary: an echo worker cannot consume a training plan.
 `platform-run` defaults to `--runner auto`, which selects the one lane allowed by the seal.
-`--max-steps` and explicit `--runner cpu_toy|training` are compatibility assertions only. To change
-execution semantics, generate a new plan and therefore new hashes.
+`--max-steps` and explicit `--runner cpu_toy|training` are compatibility assertions only. An
+unequal `--max-steps` is refused before dispatch on every sealed variant, on the default
+in-process path and under `--subprocess`, with the same failure message. A value equal to the
+sealed schedule is not an override. An echo plan has no sealed schedule, so the flag does not
+apply to it. To change execution semantics, generate a new plan and therefore new hashes.
 
 Runner identity is derived from the pinned backend manifest, not accepted as an independent source of
 training authority. Echo is valid only for an explicit evaluation/demo plan bound to the echo backend.
