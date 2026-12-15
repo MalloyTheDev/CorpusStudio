@@ -709,9 +709,13 @@ def test_platform_plan_batching_flags_appear_in_help(flag):
     option = next(
         parameter for parameter in platform_plan_command.params if flag in parameter.opts
     )
-    # the option is exposed with help text and a positivity floor (click range min=1)
+    # the option is exposed with help text and a positivity floor (min=1).
+    # Typer 0.29 puts that floor on the option; older releases put it on option.type.
+    floor = getattr(option, "min", None)
+    if floor is None:
+        floor = getattr(getattr(option, "type", None), "min", None)
     assert (option.help or "").strip()
-    assert getattr(option.type, "min", None) == 1
+    assert floor == 1
 
 
 @pytest.mark.parametrize("flag", ["--micro-batch-size", "--gradient-accumulation-steps"])
