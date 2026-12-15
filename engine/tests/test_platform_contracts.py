@@ -682,6 +682,99 @@ def test_worker_schema_exposes_required_v2_typed_body_union():
     assert {"HelloBody", "RunDispatchBody", "RunEvent", "TerminalResultBody"} <= refs
 
 
+def test_each_message_type_decodes_from_only_its_required_fields():
+    """A body that sets only the schema-required fields must decode as that type.
+
+    A minimal heartbeat used to validate as RunAcceptedBody first (every other field
+    has a default), and the codec then rejected the dump. The published schema requires
+    only run_id for a heartbeat.
+    """
+    from corpus_studio.platform.backends import get_worker_backend
+    from corpus_studio.platform.contracts import (
+        CapabilityProbeRequestBody,
+        CapabilityReport,
+        FailureRecord,
+        HeartbeatBody,
+        HelloBody,
+        RunAcceptedBody,
+        RunControlBody,
+        RunDispatchBody,
+        RunEvent,
+        TerminalResultBody,
+    )
+    from corpus_studio.platform.worker_protocol import decode_worker_message, parse_worker_body
+
+    backend = get_worker_backend("echo")
+    assert backend is not None
+    plan = _valid_run_plan()
+    manifest = P.RunManifest(
+        run_id="run-1",
+        plan_ref=P.Ref(id="p1"),
+        created_at="t",
+        updated_at="t",
+        state="succeeded",
+    )
+    instances = {
+        "hello": HelloBody(
+            worker_id="w", backend=backend, environment_ref=P.Ref(id="env")
+        ),
+        "capability_probe_request": CapabilityProbeRequestBody(),
+        "capability_report": CapabilityReport(
+            backend_id="echo", environment_ref=P.Ref(id="env"), readiness="not_ready"
+        ),
+        "run_dispatch": RunDispatchBody(run_id="run-1", plan=plan),
+        "run_accepted": RunAcceptedBody(run_id="run-1"),
+        "run_rejected": FailureRecord(taxonomy=FailureTaxonomy.FAIL, message="stop"),
+        "run_control": RunControlBody(run_id="run-1", action="cancel"),
+        "event": RunEvent(
+            event_type="log", run_id="run-1", seq=0, emitted_at="t", message="hi"
+        ),
+        "heartbeat": HeartbeatBody(run_id="run-1"),
+        "terminal_result": TerminalResultBody(
+            run_id="run-1", outcome=FailureTaxonomy.PASS, run_manifest=manifest
+        ),
+        "failure": FailureRecord(taxonomy=FailureTaxonomy.FAIL, message="stop"),
+    }
+    assert set(instances) == set(WORKER_BODY_BY_TYPE)
+    core_to_worker = {"capability_probe_request", "run_dispatch", "run_control"}
+    for message_type, instance in instances.items():
+        model = WORKER_BODY_BY_TYPE[message_type]
+        required = model.model_json_schema().get("required", [])
+        dumped = instance.model_dump(mode="json")
+        body = {key: dumped[key] for key in required}
+        direction = "core_to_worker" if message_type in core_to_worker else "worker_to_core"
+        raw = json.dumps(
+            {
+                "protocol_version": "2.0.0",
+                "message_id": f"m-{message_type}",
+                "direction": direction,
+                "type": message_type,
+                "body": body,
+            }
+        )
+        message = decode_worker_message(raw, expected_direction=direction)
+        parsed = parse_worker_body(message)
+        assert type(parsed) is model, message_type
+    heartbeat = decode_worker_message(
+        json.dumps(
+            {
+                "protocol_version": "2.0.0",
+                "message_id": "w-7",
+                "correlation_id": "c-run-1",
+                "direction": "worker_to_core",
+                "type": "heartbeat",
+                "body": {"run_id": "run-1"},
+            }
+        ),
+        expected_direction="worker_to_core",
+    )
+    # The subprocess parent admits a heartbeat once decode yields HeartbeatBody
+    # and the run id matches the dispatched run.
+    parent_body = parse_worker_body(heartbeat)
+    assert isinstance(parent_body, HeartbeatBody)
+    assert parent_body.run_id == "run-1"
+
+
 def test_worker_message_rejects_wrong_direction_and_body_shape():
     with pytest.raises(ValidationError, match="requires direction"):
         P.WorkerMessage(
