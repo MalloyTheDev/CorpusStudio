@@ -1,7 +1,7 @@
 .PHONY: test-engine validate-examples
 
 test-engine:
-	cd engine && PYTHONPATH=. pytest -q
+	cd engine && pytest --cov=corpus_studio --cov-report=term-missing
 
 validate-examples:
 	cd engine && PYTHONPATH=. python -m corpus_studio.cli validate ../examples/datasets/instruction/train.jsonl instruction

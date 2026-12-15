@@ -68,10 +68,11 @@ never an authority - the completion record and green gate are what actually fina
 
 ## Verification (before you claim the slice is done)
 
-- **The engine gate, green**, from `engine/`: `.venv/bin/python -m ruff check corpus_studio tests`;
-  `.venv/bin/python -m mypy corpus_studio`; `.venv/bin/python -m pytest -q --no-header
-  --basetemp=.pytest_tmp` (CI adds `--cov=corpus_studio`, floor 88%). Never report done on red - if
-  tests fail, say so with the output.
+- **The engine gate, green**, from `engine/`: `.venv/bin/ruff check .`; `.venv/bin/mypy`;
+  `.venv/bin/mypy --platform win32`; `.venv/bin/pytest --cov=corpus_studio --cov-report=term-missing`
+  (floor 88% via `[tool.coverage.report] fail_under`). These are the Linux CI console scripts. Do
+  not substitute `python -m pytest` or `PYTHONPATH=.`. Never report done on red - if tests fail,
+  say so with the output.
 - If you touched `platform/contracts.py`: regenerate the schemas + TS and update the three contract-count assertions (the
   contracts rule).
 - `cs_assure changeset --scope workspace --base main` - confirm the change set matches `planned_paths`
