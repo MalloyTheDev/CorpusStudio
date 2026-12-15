@@ -35,7 +35,7 @@ def test_all_dot_ids_are_refused(run_id: str) -> None:
         _sanitize_id(run_id)
 
 
-@pytest.mark.parametrize("run_id", ALL_DOT_IDS)
+@pytest.mark.parametrize("run_id", [*ALL_DOT_IDS, "..//.."])
 def test_run_record_directory_never_resolves_outside_runs(run_id: str, tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         run_record_directory(tmp_path, run_id)
@@ -49,7 +49,6 @@ def test_run_record_directory_never_resolves_outside_runs(run_id: str, tmp_path:
         ("..hidden", "..hidden"),
         ("a/b", "a-b"),
         ("../escape", "..-escape"),
-        ("..//..", "..-.."),
         ("", "run"),
         ("///", "run"),
     ],
@@ -103,7 +102,22 @@ def test_artifact_manifest_rejects_all_dot_artifact_ids(bad_id: str) -> None:
         )
 
 
-@pytest.mark.parametrize("good_id", ["r1", "run.v2", "..hidden", "a_b-c", "0"])
+@pytest.mark.parametrize(
+    "bad_id",
+    ["CON", "nul", "com1.txt", "AUX.TXT", "lpt1", "PRN", "run.", "run..."],
+)
+def test_windows_unsafe_record_ids_are_refused(bad_id: str) -> None:
+    with pytest.raises(ValueError):
+        _sanitize_id(bad_id)
+    with pytest.raises(ValidationError):
+        P.RunManifest(run_id=bad_id, plan_ref=P.Ref(id="p1"), created_at="t", updated_at="t")
+    with pytest.raises(ValidationError):
+        P.ArtifactManifest(
+            artifact_id=bad_id, producer_run_ref=P.Ref(id="r"), path="somewhere"
+        )
+
+
+@pytest.mark.parametrize("good_id", ["r1", "run.v2", "..hidden", "a_b-c", "0", "commit", "combo"])
 def test_record_id_pattern_still_accepts_ordinary_ids(good_id: str) -> None:
     assert P.RunManifest(
         run_id=good_id, plan_ref=P.Ref(id="p1"), created_at="t", updated_at="t"

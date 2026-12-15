@@ -71,15 +71,24 @@ used by its CI, hooks and skills. The loop *queries* an assurance plane; it neve
 runs against this repository it points at this one via `--assurance-root`.
 
 ## Build & verify (the gate)
-From `engine/` with the venv:
+From `engine/` with the venv, the same console scripts the Linux CI job runs
+(`.github/workflows/engine-tests.yml`, job `python-engine`):
 ```
-.venv/bin/python -m ruff check corpus_studio tests
-.venv/bin/python -m mypy corpus_studio
-.venv/bin/python -m pytest -q --no-header --basetemp=.pytest_tmp
+.venv/bin/ruff check .
+.venv/bin/mypy
+.venv/bin/mypy --platform win32
+.venv/bin/pytest --cov=corpus_studio --cov-report=term-missing
 ```
-CI runs on **Linux / Python 3.11** with `pytest --cov=corpus_studio --cov-fail-under=88` + the web job.
-- **Coverage**: the CI floor is **88%** (`--cov=corpus_studio`); run the repo-defined gate and never
-  weaken the floor.
+`python -m pytest` and `PYTHONPATH=.` put `engine/` on `sys.path`. A `tests.` import then passes
+locally and fails CI at collection time, which aborts the run. `ruff check corpus_studio tests`
+also misses findings outside those two directories; CI lints `.`.
+- **Coverage**: `[tool.coverage.report] fail_under = 88` applies whenever `--cov` is set, which is
+  what CI relies on. Do not weaken the floor. CI also passes `--cov-report=xml` so the
+  coverage-upload job can publish `coverage.xml`; that report is not part of the pass/fail gate.
+- **`--basetemp=.pytest_tmp`** is an optional local convenience (`engine/.pytest_tmp*/` is
+  gitignored). It does not change import resolution, and CI does not pass it.
+- **Windows**: the `windows-engine` job runs `pytest -q --no-header` without coverage. The floor
+  is enforced once, on Linux. `mypy --platform win32` runs in the Linux job.
 - **After editing any `platform/` contract**, regenerate schemas:
   `python -c "from corpus_studio.platform.schema_export import export_json_schemas; export_json_schemas('../docs/contracts')"`
   and update the three contract-count assertions in `tests/test_platform_contracts.py`.
