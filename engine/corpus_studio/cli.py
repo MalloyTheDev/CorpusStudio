@@ -3095,11 +3095,13 @@ def new_project(project_id: str, name: str, schema: str, root: Optional[Path] = 
         raise typer.Exit(code=1) from exc
 
     project_root = root or _repo_relative_path("CORPUS_STUDIO_DATA_DIR", Path("data") / "projects")
-    project = DatasetProject(id=project_id, name=name, schema_id=schema)
-
     try:
+        project = DatasetProject(id=project_id, name=name, schema_id=schema)
         path = create_project(project_root, project)
     except FileExistsError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+    except (ValueError, ValidationError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
 
@@ -3645,13 +3647,21 @@ def examples_list(
     valid JSON is surfaced with a parse_error (never silently skipped). Read-only.
     """
 
-    from corpus_studio.storage.examples_writer import examples_path, read_examples_page
+    from corpus_studio.storage.examples_writer import (
+        ExamplesDecodeError,
+        examples_path,
+        read_examples_page,
+    )
 
     if not project_dir.is_dir():
         typer.echo(f"Project directory '{project_dir}' does not exist.", err=True)
         raise typer.Exit(code=1)
 
-    total, rows = read_examples_page(project_dir, offset=offset, limit=limit)
+    try:
+        total, rows = read_examples_page(project_dir, offset=offset, limit=limit)
+    except ExamplesDecodeError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
     result = {
         "examples_path": str(examples_path(project_dir)),
         "total": total,
@@ -3724,6 +3734,7 @@ def _apply_examples_mutation(
     is no dataset, if the current dataset is unreadable, if a restorable undo cannot be captured or
     verified, or if ``transform`` rejects the address (it raises :class:`_ExamplesMutationError`)."""
     from corpus_studio.storage.examples_writer import (
+        ExamplesDecodeError,
         ExamplesLockedError,
         examples_path,
         read_existing_lines,
@@ -3740,7 +3751,10 @@ def _apply_examples_mutation(
         )
     try:
         with single_writer_lock(project_dir):
-            existing = read_existing_lines(project_dir)
+            try:
+                existing = read_existing_lines(project_dir)
+            except ExamplesDecodeError as exc:
+                raise _ExamplesMutationError(str(exc)) from exc
             # Compute the result FIRST so a bad address refuses before any undo/version churn.
             new_lines = transform(existing)
             # Lock order: the writer lock (held) BEFORE the version-store lock taken inside.
@@ -3982,7 +3996,11 @@ def examples_clean(
     undo_version_id restores the prior dataset. Refuses if the dataset is unreadable (nothing changed).
     """
     from corpus_studio.exporters.cleaning import CleanResult, clean_rows
-    from corpus_studio.storage.examples_writer import examples_path, read_existing_lines
+    from corpus_studio.storage.examples_writer import (
+        ExamplesDecodeError,
+        examples_path,
+        read_existing_lines,
+    )
 
     if not project_dir.is_dir():
         typer.echo(f"Project directory '{project_dir}' does not exist.", err=True)
@@ -3997,7 +4015,7 @@ def examples_clean(
     # Preview on the current dataset (read-only). A malformed row refuses here, before any mutation.
     try:
         current_rows = _parse_example_lines(read_existing_lines(project_dir))
-    except _ExamplesMutationError as exc:
+    except (_ExamplesMutationError, ExamplesDecodeError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
     _, preview = clean_rows(
