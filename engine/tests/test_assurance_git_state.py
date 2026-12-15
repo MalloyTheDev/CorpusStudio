@@ -396,6 +396,18 @@ def test_git_timeout_fails_closed(monkeypatch: pytest.MonkeyPatch, tmp_path: Pat
         git_state._git(tmp_path, "rev-parse", "HEAD")
 
 
+def test_init_repo_disables_background_git_maintenance(tmp_path: Path) -> None:
+    """Background maintenance must not rewrite .git/objects under a read-only assertion.
+
+    test_changeset_never_mutates_committed_state snapshots the object store. Auto-gc
+    detaches by default and can rename a pack temp file into a pack-*.rev between the
+    two snapshots. Disabling it keeps that assertion strict (issue #981).
+    """
+    root = init_repo(tmp_path / "repo")
+    assert _git(root, "config", "--get", "gc.auto").stdout.strip() == "0"
+    assert _git(root, "config", "--get", "maintenance.auto").stdout.strip() == "false"
+
+
 def test_changeset_never_mutates_committed_state(tmp_path: Path) -> None:
     # `changeset` READS repository state: even when a stale stat-cache makes git refresh .git/index
     # (a content-neutral write we honestly do NOT claim to avoid), it must never alter committed
