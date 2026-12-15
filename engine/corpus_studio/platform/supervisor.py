@@ -44,6 +44,7 @@ from corpus_studio.platform.contracts import (
     RunEvent,
     RunManifest,
     RunPlan,
+    record_id_portability_error,
     TrainingExecutionEvidence,
     TrainingSuccessEvidence,
 )
@@ -77,13 +78,19 @@ def _sanitize_id(value: str) -> str:
     Unsafe characters become ``-``; an id that cleans to nothing becomes ``run``. An id that cleans to
     dots only (``.``, ``..``, ...) is REFUSED with ``ValueError``: as a path component it names the
     runs folder itself or its parent, so the run record would land outside ``<out>/runs/<id>/`` and
-    overwrite the output root's own ``RunManifest.json`` / ``RunEvents.jsonl`` (issue #908). There is
+    overwrite the output root's own ``RunManifest.json`` / ``RunEvents.jsonl`` (issue #908). A trailing
+    dot or a Windows reserved device name (``CON``, ``nul.txt``, ``com1``) is refused the same way:
+    Windows strips the dot or reserves the name, so the id cannot name a distinct directory. There is
     no faithful safe spelling of such an id, so it is refused rather than silently renamed."""
     cleaned = _ID_UNSAFE.sub("-", value).strip("-")
     if cleaned and not cleaned.strip("."):
         raise ValueError(
             f"run id {value!r} consists only of dots and cannot name a run record directory"
         )
+    if cleaned:
+        reason = record_id_portability_error(cleaned)
+        if reason is not None:
+            raise ValueError(reason)
     return cleaned or "run"
 
 
