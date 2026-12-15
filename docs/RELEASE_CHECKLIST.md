@@ -24,11 +24,11 @@ in the release PR.
 
 ## 2. Automated verification
 
-- [ ] Engine tests pass on Linux: `cd engine` then
-      `.venv/bin/python -m pytest -q --no-header --basetemp=.pytest_tmp`.
-- [ ] Ruff and mypy pass on Linux: from `engine`, run
-      `.venv/bin/python -m ruff check corpus_studio tests` and
-      `.venv/bin/python -m mypy corpus_studio`.
+- [ ] Engine gate passes on Linux, from `engine`, with the same console scripts CI runs:
+      `.venv/bin/ruff check .`, `.venv/bin/mypy`, `.venv/bin/mypy --platform win32`, and
+      `.venv/bin/pytest --cov=corpus_studio --cov-report=term-missing` (the 88% floor is
+      `[tool.coverage.report] fail_under`). Do not substitute `python -m pytest` or
+      `PYTHONPATH=.`: those put `engine/` on `sys.path` and hide collection failures CI catches.
 - [ ] Web/Tauri client builds on Linux: `cd apps/web`, then `npm ci` and `npm run build`.
 - [ ] CI is green on the release commit (`.github/workflows/engine-tests.yml`,
       `.github/workflows/web.yml`, and CodeQL).

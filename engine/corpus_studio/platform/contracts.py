@@ -16,7 +16,7 @@ import math
 from pathlib import PurePosixPath
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AfterValidator, Field, field_validator, model_validator
 
 from .common import (
     CONTRACT_VERSION_LITERAL,
@@ -114,6 +114,47 @@ from .enums import (
 )
 
 _ID = r"^[A-Za-z0-9._-]+$"
+# Ids that also name an on-disk record (a run's ``<out>/runs/<run_id>/`` directory, an artifact's
+# record). The last character must not be a dot: ``.`` and ``..`` name a parent folder, and a
+# trailing dot is stripped by Windows, so ``run.`` and ``run`` would share one directory. Written
+# without lookaround so every JSON Schema / regex engine that reads the exported contracts accepts
+# it. Reserved Windows device names (CON, NUL, COM1, ...) are refused by
+# :func:`ensure_portable_record_id`, not by this pattern: a negative name list needs lookaround,
+# which this pattern does not use.
+_RECORD_ID = r"^[A-Za-z0-9._-]*[A-Za-z0-9_-]$"
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
+)
+
+
+def record_id_portability_error(value: str) -> str | None:
+    """Why ``value`` cannot name a distinct directory on every supported platform, or None.
+
+    Windows reserves device names with or without an extension (``CON``, ``nul.txt``, ``com1.txt``)
+    and strips a trailing dot. Those ids are refused rather than renamed, because a renamed id would
+    no longer be the id the caller asked to record."""
+    if value.endswith("."):
+        return (
+            f"record id {value!r} ends with a dot, which Windows strips, so it cannot name a "
+            "distinct directory"
+        )
+    stem = value.split(".", 1)[0]
+    if stem.upper() in _WINDOWS_DEVICE_NAMES:
+        return (
+            f"record id {value!r} is a reserved Windows device name and cannot name a directory"
+        )
+    return None
+
+
+def ensure_portable_record_id(value: str) -> str:
+    """Return ``value`` when it can name a directory on Linux and Windows."""
+    reason = record_id_portability_error(value)
+    if reason is not None:
+        raise ValueError(reason)
+    return value
+
+
+_RecordId = Annotated[str, Field(pattern=_RECORD_ID), AfterValidator(ensure_portable_record_id)]
 # Exact full lowercase-hex git object name (the research required_git_ancestor floor). Kept local to
 # avoid importing build_provenance (which imports contracts) - same canonical form both modules enforce.
 GIT_SHA1_PATTERN = r"^[0-9a-f]{40}$"
@@ -5872,7 +5913,7 @@ class ArtifactManifest(ContractModel):
     moves/copies/deletes the underlying weights — the manifest only references + re-checks them."""
 
     contract_version: CONTRACT_VERSION_LITERAL = "1.0.0"
-    artifact_id: str = Field(pattern=_ID)
+    artifact_id: _RecordId
     producer_run_ref: Ref
     created_at: str | None = None
     updated_at: str | None = None
@@ -6682,7 +6723,7 @@ class RunManifest(ContractModel):
     interrupted)."""
 
     contract_version: CONTRACT_VERSION_LITERAL = "1.0.0"
-    run_id: str = Field(pattern=_ID)
+    run_id: _RecordId
     plan_ref: Ref
     environment_ref: Ref | None = None
     dataset_ref: Ref | None = None
@@ -7434,6 +7475,27 @@ class WorkerMessage(ContractModel):
     type: WorkerMessageType
     body: WorkerBody
 
+    @model_validator(mode="before")
+    @classmethod
+    def _select_body_for_message_type(cls, data: Any) -> Any:
+        """Validate ``body`` against the model ``type`` names, before the untagged union.
+
+        Several bodies share ``run_id`` and default the rest, so a minimal heartbeat
+        ``{"run_id": "..."}`` also satisfies ``RunAcceptedBody``. The untagged union would
+        pick that earlier member, and re-validating its dump against ``HeartbeatBody`` then
+        fails on the extra null fields. Selecting the model from ``type`` first keeps the
+        codec aligned with the published schema, whose heartbeat requires only ``run_id``.
+        """
+        if not isinstance(data, dict):
+            return data
+        message_type = data.get("type")
+        raw_body = data.get("body")
+        model = WORKER_BODY_BY_TYPE.get(message_type) if isinstance(message_type, str) else None
+        if model is None or not isinstance(raw_body, dict):
+            return data
+        parsed = model.model_validate(raw_body)
+        return {**data, "body": parsed}
+
     @model_validator(mode="after")
     def _direction_and_body_match_type(self) -> WorkerMessage:
         core_to_worker = {"capability_probe_request", "run_dispatch", "run_control"}
@@ -7444,11 +7506,16 @@ class WorkerMessage(ContractModel):
             raise ValueError(
                 f"message type {self.type!r} requires direction {expected_direction!r}"
             )
-        body_payload = self.body.model_dump(mode="json")
-        WORKER_BODY_BY_TYPE[self.type].model_validate(body_payload)
+        expected = WORKER_BODY_BY_TYPE[self.type]
+        if type(self.body) is not expected:
+            raise ValueError(
+                f"message type {self.type!r} body is {type(self.body).__name__}, "
+                f"expected {expected.__name__}"
+            )
         if self.type in {"run_rejected", "failure"}:
-            failure = FailureRecord.model_validate(body_payload)
-            if failure.taxonomy == FailureTaxonomy.PASS:
+            if not isinstance(self.body, FailureRecord):
+                raise ValueError(f"{self.type} body is not a FailureRecord")
+            if self.body.taxonomy == FailureTaxonomy.PASS:
                 raise ValueError(f"{self.type} cannot carry PASS taxonomy")
         return self
 

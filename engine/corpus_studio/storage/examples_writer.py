@@ -87,21 +87,44 @@ def single_writer_lock(project_dir: Path | str) -> Iterator[None]:
         handle.close()
 
 
+class ExamplesDecodeError(ValueError):
+    """``examples.jsonl`` has a line that is not UTF-8. Rewriters must not continue."""
+
+    def __init__(self, line_number: int, detail: str) -> None:
+        self.line_number = line_number
+        super().__init__(f"line {line_number}: {detail}")
+
+
 def read_existing_lines(project_dir: Path | str) -> list[str]:
     """The existing rows of ``examples.jsonl`` as verbatim JSON strings (trailing
     newline stripped, blank lines dropped). A missing file is an empty list. Row
-    content is preserved exactly - append never reformats already-authored rows."""
+    content is preserved exactly - append never reformats already-authored rows.
+
+    The file is read as bytes and decoded one line at a time, the same rule as
+    ``iter_jsonl``: a leading BOM is not row content, and one invalid byte raises
+    :class:`ExamplesDecodeError` naming that line instead of aborting with
+    ``UnicodeDecodeError`` (issue #1005). Callers that rewrite the file must treat
+    that error as "write nothing"; this function never returns a partial line list
+    for a file it could not decode."""
 
     path = examples_path(project_dir)
     if not path.exists():
         return []
+    data = path.read_bytes()
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
     lines: list[str] = []
-    with path.open("r", encoding="utf-8") as handle:
-        for raw in handle:
-            stripped = raw.rstrip("\n").rstrip("\r")
-            if stripped.strip() == "":
-                continue
-            lines.append(stripped)
+    for line_number, raw in enumerate(data.splitlines(), start=1):
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ExamplesDecodeError(
+                line_number,
+                f"Invalid UTF-8: {exc.reason} at byte {exc.start} of the line",
+            ) from exc
+        if line.strip() == "":
+            continue
+        lines.append(line)
     return lines
 
 

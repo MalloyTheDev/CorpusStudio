@@ -163,6 +163,12 @@ def run_worker(
         plan = parsed.plan
         run_id = parsed.run_id
         resume = parsed.resume
+        # Refuse an id that cannot name a record directory BEFORE run_accepted. execute_run
+        # raises ValueError for these ids, but that call sits after acceptance and outside
+        # this handler, so a dispatch of ".." used to emit run_accepted and then crash.
+        from corpus_studio.platform.supervisor import _sanitize_id  # noqa: PLC0415
+
+        _sanitize_id(run_id)
         from corpus_studio.platform.planner import verify_run_plan_hash  # noqa: PLC0415
 
         if not verify_run_plan_hash(plan):

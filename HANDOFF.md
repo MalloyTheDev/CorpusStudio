@@ -413,13 +413,16 @@ The big epic (memory `platform-architecture-epic`). Non-negotiables the user has
 
 From `/mnt/training-nvme/repos/CorpusStudio/engine` (bash):
 ```
-.venv/bin/python -m ruff check corpus_studio tests
-.venv/bin/python -m mypy corpus_studio
-.venv/bin/python -m pytest -q --no-header --basetemp=.pytest_tmp
+.venv/bin/ruff check .
+.venv/bin/mypy
+.venv/bin/mypy --platform win32
+.venv/bin/pytest --cov=corpus_studio --cov-report=term-missing
 ```
-CI (GitHub Actions, **Linux + Python 3.11**) runs `pytest --cov=corpus_studio --cov-report=term-missing`
-with **`--cov-fail-under=88`**, plus the web build (`web.yml`, incl. schema-to-TypeScript
-regeneration drift checks) and Python CodeQL.
+CI (GitHub Actions, **Linux + Python 3.11**) runs those console scripts. The 88% floor is
+`[tool.coverage.report] fail_under` and applies whenever `--cov` is set. CI also passes
+`--cov-report=xml` for the coverage-upload job. `python -m pytest` and `PYTHONPATH=.` are not
+equivalent: they put `engine/` on `sys.path`. The web build (`web.yml`, incl. schema-to-TypeScript
+regeneration drift checks) and Python CodeQL run as well.
 
 - **★ COVERAGE:** this host is native Linux, so `storage_profiler`'s Linux-only detection now executes
   locally — the old ~0.3% Windows-run under-measurement no longer applies and local coverage tracks CI.

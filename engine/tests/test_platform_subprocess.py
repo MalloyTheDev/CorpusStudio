@@ -286,6 +286,24 @@ def test_worker_forwards_run_events_in_order():
     assert [m["optimizer_step"] for m in metrics] == [1, 2, 3]
 
 
+@pytest.mark.parametrize("run_id", [".", ".."])
+def test_worker_refuses_an_all_dot_run_id_before_run_accepted(run_id: str):
+    out = io.StringIO()
+    rc = run_worker(
+        _dispatch_line(_PLAN, run_id, 30),
+        runner_name="echo",
+        backend_id=_PLAN.backend_ref.id,
+        environment_ref=_PLAN.environment_ref,
+        out=out,
+    )
+    assert rc == 2
+    messages = [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+    assert messages, out.getvalue()
+    assert messages[0]["type"] == "run_rejected"
+    assert all(message["type"] != "run_accepted" for message in messages)
+    assert "Traceback" not in out.getvalue()
+
+
 def test_worker_rejects_a_malformed_dispatch():
     out = io.StringIO()
     rc = run_worker(

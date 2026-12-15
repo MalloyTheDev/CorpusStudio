@@ -564,8 +564,38 @@ _PII_PRIVATE_KEY_RE = re.compile(
     rf"|-----END {_PEM_PRIVATE_KEY_LABEL}-----",
     re.DOTALL,
 )
+# API keys and access tokens. One pattern backs detection, the export gate, the quality/debt reports
+# and --redact-pii (all iterate _PII_PATTERNS), so a format added here is caught and masked everywhere.
+# Each alternative is anchored on a vendor prefix plus a minimum body length, which keeps precision
+# high. The newer formats carry "-" or "_" inside the body, so they end with a negative lookahead
+# instead of \b: a key ending in "-" or "_" is then matched (and masked) in full rather than losing
+# its last characters to backtracking.
+#   legacy sk-/pk-/rk-   sk-<16+ alphanumerics>
+#   OpenAI scoped        sk-proj-, sk-svcacct-, sk-admin-
+#   Anthropic            sk-ant-api03-, sk-ant-admin01- (prefix, two-digit version, then the body)
+#   Hugging Face         hf_<30+ alphanumerics>
+#   GitHub fine-grained  github_pat_<60+ word characters>
+#   GitHub classic       ghp_ (personal), gho_ (OAuth), ghu_ (user-to-server), ghs_ (server-to-server),
+#                        ghr_ (refresh)
+#   Slack                xoxb-, xoxa-, xoxp-, xoxr-, xoxs-
+_API_KEY_BODY_END = r"(?![A-Za-z0-9_-])"
+# ASCII lookbehind, not \b. Python's \b treats CJK letters as word characters, so a key
+# written directly after CJK text has no boundary and is missed. A hyphen is allowed
+# before the prefix so a compound like "pre-sk-..." can still carry a key.
+_API_KEY_START = r"(?<![A-Za-z0-9_])"
+# Scoped (hyphen-bearing) bodies: 20+ alphanumerics, OR a 20+ token that contains a
+# digit. A hyphenated slug with no digit (sk-admin-dashboard-settings-page) is not a
+# key. The letter/hyphen run cannot consume the digit, so a miss scans the candidate once.
+_SCOPED_KEY_BODY = r"(?:[A-Za-z0-9]{20,}|(?:[A-Za-z_-]*[0-9])[A-Za-z0-9_-]{19,})"
 _PII_API_KEY_RE = re.compile(
-    r"\b(?:sk|pk|rk)-[A-Za-z0-9]{16,}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bghp_[A-Za-z0-9]{20,}\b"
+    _API_KEY_START + r"sk-(?:proj|svcacct|admin)-" + _SCOPED_KEY_BODY + _API_KEY_BODY_END
+    + r"|" + _API_KEY_START + r"sk-ant-(?:api|admin)\d{2}-" + _SCOPED_KEY_BODY + _API_KEY_BODY_END
+    + r"|" + _API_KEY_START + r"(?:sk|pk|rk)-[A-Za-z0-9]{16,}\b"
+    + r"|" + _API_KEY_START + r"xox[baprs]-[A-Za-z0-9-]{10,}\b"
+    + r"|" + _API_KEY_START + r"hf_[A-Za-z0-9]{30,}\b"
+    + r"|" + _API_KEY_START + r"github_pat_[A-Za-z0-9_]{60,}\b"
+    + r"|" + _API_KEY_START + r"ghp_[A-Za-z0-9]{20,}\b"
+    + r"|" + _API_KEY_START + r"gh[ousr]_[A-Za-z0-9]{30,}\b"
 )
 _PII_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b")
 _PII_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
