@@ -297,6 +297,11 @@ def _measured_failure_fit(manifest: RunManifest) -> FitClassification | None:
 
 WORKER_STDERR_FILENAME = "worker-stderr.log"
 
+# platform-run imports these so the in-process path and this parent refuse with one message.
+# An unequal --max-steps is a compatibility assertion failure, not a schedule edit.
+MAX_STEPS_OVERRIDE_MESSAGE = "max_steps cannot override the sealed execution schedule"
+MAX_STEPS_OVERRIDE_REMEDIATION = "create a derived RunPlan with a new execution hash"
+
 
 def _capture_worker_stderr(capture_stderr: bool | None) -> bool:
     """Whether to redirect the worker child's stderr to a durable log rather than inherit it. Default
@@ -432,8 +437,8 @@ def execute_run_subprocess(
             )
         if max_steps is not None and max_steps != binding.config.schedule.max_steps:
             return _refuse_before_spawn(
-                "max_steps cannot override the sealed execution schedule",
-                "create a derived RunPlan with a new execution hash",
+                MAX_STEPS_OVERRIDE_MESSAGE,
+                MAX_STEPS_OVERRIDE_REMEDIATION,
             )
 
     try:

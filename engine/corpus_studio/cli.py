@@ -495,6 +495,45 @@ def platform_profiles(
         typer.echo(f"  {signature[:12]}...  {gpu:<24}  {readiness}")
 
 
+def _refuse_max_steps_override(plan: Any, out_dir: Optional[Path]) -> None:
+    """Refuse a --max-steps value that is not the sealed schedule, then exit 1.
+
+    The subprocess parent already refuses this before spawn. The default path is
+    in-process, and build_lane_runner forwards the flag only to the adapter SFT
+    runner, so the same refusal has to happen here, before either path dispatches,
+    for every sealed variant. Echo plans have no sealed schedule and never reach
+    this function.
+    """
+    from datetime import datetime, timezone
+
+    from corpus_studio.platform.common import new_uuid7_id
+    from corpus_studio.platform.enums import FailureTaxonomy
+    from corpus_studio.platform.subprocess_supervisor import (  # noqa: PLC0415
+        MAX_STEPS_OVERRIDE_MESSAGE,
+        MAX_STEPS_OVERRIDE_REMEDIATION,
+        _failed_manifest,
+    )
+    from corpus_studio.platform.supervisor import run_record_directory, write_run_manifest
+
+    now = datetime.now(timezone.utc).isoformat()
+    run_id = new_uuid7_id("run")
+    manifest = _failed_manifest(
+        plan,
+        run_id,
+        taxonomy=FailureTaxonomy.UNSUPPORTED_CONFIGURATION,
+        message=MAX_STEPS_OVERRIDE_MESSAGE,
+        target=plan.backend_ref.id,
+        started=now,
+        finished=now,
+        out_dir=None if out_dir is None else str(out_dir),
+        remediation=MAX_STEPS_OVERRIDE_REMEDIATION,
+    )
+    if out_dir is not None:
+        write_run_manifest(manifest, run_record_directory(out_dir, run_id))
+    typer.echo(manifest.model_dump_json(indent=2))
+    raise typer.Exit(1)
+
+
 @app.command("platform-run")
 def platform_run(
     plan_path: Optional[Path] = typer.Argument(
@@ -610,6 +649,24 @@ def platform_run(
     else:
         typer.echo("Provide a RunPlan path argument, or pass --demo.", err=True)
         raise typer.Exit(2)
+
+    # Before lane selection, so a lane that is not yet executable (on-policy RL) still
+    # refuses an unequal cap instead of dropping it on the way to a different refusal.
+    # A plan with more than one execution authority falls through: the supervisor
+    # already classifies that, and this check has no single schedule to compare.
+    if max_steps is not None:
+        from corpus_studio.platform.execution_config import (  # noqa: PLC0415
+            ExecutionConfigurationError,
+            resolved_execution_binding,
+        )
+
+        try:
+            binding = resolved_execution_binding(plan)
+        except ExecutionConfigurationError:
+            binding = None
+        else:
+            if binding is not None and max_steps != binding.config.schedule.max_steps:
+                _refuse_max_steps_override(plan, out_dir)
 
     if runner_name == "auto":
         from corpus_studio.platform.execution_config import (  # noqa: PLC0415
