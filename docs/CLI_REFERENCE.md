@@ -9,11 +9,6 @@ From source: `python -m corpus_studio.cli <command> [args]`. Every command suppo
 `--help` for its full option list; many emit JSON to **stdout** (parse it) and human
 notes/progress to **stderr**.
 
-If a project's `examples.jsonl` contains invalid UTF-8, `examples-list`, `examples-clean`,
-`examples-edit`, `examples-delete`, `examples-append` and `import-commit` print
-`line <n>: Invalid UTF-8: ...` to stderr and exit with code 1, leaving the file unchanged.
-The line number counts physical lines, including blank lines.
-
 **Conventions.** `--project-dir` / `<project_dir>` points at a dataset project folder
 (the one holding `examples.jsonl`). Schemas are the built-in ids from `schemas`. Reports
 are JSON-first. Live-backend commands (eval/suite/benchmark/ai-assist/backend-health)
