@@ -207,8 +207,9 @@ Windows CI (#973): a `windows-engine` job on `windows-latest` runs the engine te
   scoring, saved failure filters. The default automatic score is **keyword-overlap
   recall** (`metric: "keyword_overlap"`) — a lexical proxy, **not** a quality judgment.
   An opt-in **LLM-judge scorer** (`eval-run --judge-model …`, `metric: "llm_judge"`)
-  scores each answer 0–100 with a rationale, reusing the evaluator-only judge (provider
-  policy enforced; no judge configured ⇒ no cloud call). A deterministic
+  scores each answer 0-100 with a rationale, reusing the evaluator-only judge (provider
+  policy enforced; no judge configured => no cloud call). A judge reply with no finite
+  score is an unavailable `scorer_error` row, not a measured 0. A deterministic
   **schema-conformance scorer** (`eval-run --output-schema <schema-id>`,
   `metric: "schema_conformance"`) parses the model's answer as JSON and scores it against a
   builtin `DatasetSchema` (required-field presence / type match) — a structural check, not a
