@@ -174,6 +174,21 @@ def build_debt_report(quality: QualityReport) -> DebtReport:
             remediation="Export with --dedupe (normalized) or review near-duplicates.",
         ))
 
+    img_dup_count = (
+        quality.image_near_dup_report.duplicate_count
+        if quality.image_near_dup_report is not None
+        else quality.image_duplicate_count
+    )
+    img_dup_sev = _rate_severity(_rate(img_dup_count), 0.01, 0.05)
+    if img_dup_sev != NONE:
+        items.append(DebtItem(
+            category="image_near_duplicates", severity=img_dup_sev,
+            count=img_dup_count,
+            rate=_rate(img_dup_count),
+            message=f"{img_dup_count} exact/canonical/near-duplicate image(s) detected.",
+            remediation="Review the reported image duplicate clusters and keep each cluster in a single split.",
+        ))
+
     low_info_sev = _rate_severity(_rate(quality.low_information_count), 0.02, 0.10)
     if low_info_sev != NONE and _assessed("low_information"):
         items.append(DebtItem(

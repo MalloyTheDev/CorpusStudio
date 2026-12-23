@@ -7785,6 +7785,16 @@ def schema_validate(
         "--min-image-dimension",
         help="Fail an image whose shorter side is below this. 0 (default) does not enforce a floor; dimensions are reported either way.",
     ),
+    image_near_dups: bool = typer.Option(
+        False,
+        "--image-near-dups",
+        help="Report-only three-tier image exact/canonical/near-dup and flip-pair analysis (requires --check-images); feeds quality report and debt grade.",
+    ),
+    near_dup_distance: int = typer.Option(
+        20,
+        "--near-dup-distance",
+        help="Provisional dHash-16 Hamming distance threshold for near-dup clustering (default 20, calibrated on toy data only).",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Emit the result as JSON."),
 ):
     """Validate a schema (project-local first, else builtin) is well-formed, and optionally validate a
@@ -7838,6 +7848,12 @@ def schema_validate(
     if min_image_dimension < 0:
         typer.echo("--min-image-dimension must be 0 or greater.", err=True)
         raise typer.Exit(code=1)
+    if image_near_dups and not check_images:
+        typer.echo("--image-near-dups requires --check-images (and --path-root).", err=True)
+        raise typer.Exit(code=1)
+    if near_dup_distance < 0:
+        typer.echo("--near-dup-distance must be 0 or greater.", err=True)
+        raise typer.Exit(code=1)
     if check_images:
         # Probe once: a run either inspects every image or refuses before opening any of them.
         from corpus_studio.quality.images import ImageSupportUnavailable, ensure_image_support
@@ -7852,6 +7868,8 @@ def schema_validate(
     rows_checked = 0
     images_inspected = 0
     image_facts: list[dict[str, Any]] = []
+    inspected_image_paths: list[tuple[str, Path]] = []
+    loaded_rows: list[dict[str, Any]] = []
     if data is not None:
         try:
             rows = list(read_jsonl(data))
@@ -7865,6 +7883,7 @@ def schema_validate(
                     {"row_number": number, "field": None, "message": "Row must be a JSON object."}
                 )
                 continue
+            loaded_rows.append(row)
             for issue in validate_example_fields_against(row, schema, number, path_root):
                 # Carry the validator's field path (it already includes the list index) into both
                 # outputs: on a large corpus "Value must be <= 1.0." without it cannot be triaged.
@@ -7906,6 +7925,7 @@ def schema_validate(
                     image_facts.append(
                         {"row_number": number, "field": field_path, **facts.model_dump()}
                     )
+                    inspected_image_paths.append((f"row:{number}:{field_path}", resolved))
                     for problem in image_content_problems(
                         facts, resolved, min_dimension=min_image_dimension
                     ):
@@ -7937,6 +7957,25 @@ def schema_validate(
             "facts": image_facts[:50],
         },
     }
+    if image_near_dups:
+        from corpus_studio.quality.image_near_dups import analyze_image_near_dups
+        from corpus_studio.reporting.debt_report import build_debt_report
+
+        near_dup_report = analyze_image_near_dups(
+            inspected_image_paths, max_distance=near_dup_distance
+        )
+        quality_report = build_basic_quality_report(
+            loaded_rows, schema, image_near_dup_report=near_dup_report
+        )
+        debt_report = build_debt_report(quality_report)
+        result["image_near_dups"] = near_dup_report.model_dump()
+        result["quality_report"] = {
+            "example_count": quality_report.example_count,
+            "image_duplicate_count": quality_report.image_duplicate_count,
+        }
+        result["debt_grade"] = debt_report.grade
+        result["debt_grade_reason"] = debt_report.grade_reason
+        result["debt_items"] = [item.model_dump() for item in debt_report.items]
     if as_json:
         typer.echo(json.dumps(result, indent=2))
     else:
