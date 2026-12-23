@@ -11,11 +11,11 @@ Responsibilities:
 - split datasets
 - export datasets
 - produce quality reports
-- run local Evaluation Lab MVP passes
-- run review-first AI Assist Lab MVP passes
+- run local Evaluation Studio passes
+- run review-first AI Assist passes
 - check configured model backend health
 - list configured backend models
-- generate Training Lab config exports
+- generate Training Studio config exports
 - run the opt-in first-party QLoRA backend (`[train]` extra) through `platform-plan` →
   `platform-run`, with immutable inputs, exact backend/capability/environment binding, supervised
   worker execution, unique run directories, and content-bound adapter identity. `train-check`,
@@ -27,9 +27,13 @@ Responsibilities:
 ```bash
 cd engine
 python -m venv .venv
-.venv/bin/activate
-pip install -e ".[dev]"
-pytest
+.venv/bin/python -m pip install -e '.[dev]'
+
+# the verify gate, the same commands the Linux CI job runs
+.venv/bin/ruff check .
+.venv/bin/mypy
+.venv/bin/mypy --platform win32
+.venv/bin/pytest --cov=corpus_studio --cov-report=term-missing
 ```
 
 ## CLI

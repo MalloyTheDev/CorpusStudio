@@ -447,7 +447,6 @@ regeneration drift checks) and Python CodeQL run as well.
   has hit Windows-console UTF-8 crashes before.
 - Momentum: pick the highest-priority slice and **build it** (branch → CI-green PR → report). Only
   pause for destructive/irreversible actions. (Memory: `execute-dont-ask`.)
-- Commit trailer: `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>` (Claude sessions).
 
 ## 6. Invariants — DO NOT weaken
 

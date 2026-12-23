@@ -36,7 +36,7 @@ proven capabilities, the resolved `RunPlan` (with the Blackwell → math note), 
 ## Develop
 
 ```bash
-npm install
+npm ci
 npm run gen:contracts   # regenerate TS types from docs/contracts (committed; run after a contract change)
 npm run typecheck       # tsc --noEmit
 npm run build           # tsc + vite build (the CI-gated frontend build)

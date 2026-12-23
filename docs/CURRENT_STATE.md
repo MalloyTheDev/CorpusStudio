@@ -85,6 +85,8 @@ per-item error isolation, and off-thread document opens.
 
 ## What works today (implemented and tested)
 
+Windows CI (#973): a `windows-engine` job on `windows-latest` runs the engine test suite in `.github/workflows/engine-tests.yml`; that file describes it as intentionally non-blocking for now ("soak first"), with no `continue-on-error`, and records the plan to make it blocking once it has been green for a while. On `main` at `5057d96`, the job's log reports 3878 passed, 96 skipped, 0 failed (Engine Tests run 51245658119).
+
 **Author & validate**
 - Local project creation from built-in schema templates with pre-filled examples.
 - Schema validation through the Python engine: required non-empty fields,

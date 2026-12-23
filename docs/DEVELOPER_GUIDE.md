@@ -35,7 +35,7 @@ incremental (no big-bang rewrite).
 Work from the active checkout, not the historical Windows mounts:
 
 ```bash
-cd /mnt/training-nvme/repos/CorpusStudio
+cd <path-to-your-CorpusStudio-checkout>    # the repository root
 cp .env.example .env
 cd engine
 python3 -m venv .venv            # first time only
@@ -111,7 +111,7 @@ and the "what this measures" wording when you touch these.
 On the native-Linux host (venv `engine/.venv/bin/python`):
 
 ```bash
-cd /mnt/training-nvme/repos/CorpusStudio
+cd <path-to-your-CorpusStudio-checkout>    # the repository root
 engine/.venv/bin/python -m corpus_studio.cli schemas
 engine/.venv/bin/python -m corpus_studio.cli validate examples/datasets/instruction/train.jsonl instruction
 engine/.venv/bin/python -m corpus_studio.cli new-project demo "Demo Dataset" instruction
