@@ -100,16 +100,36 @@ def judge_arena(
     judge_model: str,
     policy: ProviderPolicy | None = None,
 ) -> ArenaReport:
-    """Judge each prompt's responses and return a report with judgments + wins."""
+    """Judge each prompt's responses and return a report with judgments + wins.
+
+    Responses that carry a backend ``error`` are excluded from judging. A prompt whose
+    errors leave fewer than two valid responses (or none at all) is recorded as an
+    unparsed, winnerless judgment without calling the judge."""
 
     if policy is not None:
         authorize_evaluation(policy)
 
     judgments: list[ArenaJudgment] = []
     for prompt in report.prompts:
-        candidates = {
-            r.model: r.text for r in report.responses if r.prompt_id == prompt.id
-        }
+        prompt_responses = [r for r in report.responses if r.prompt_id == prompt.id]
+        # A response whose backend call failed has no real text to judge: it is never
+        # offered to the judge, so it can neither win nor drag a model's average down.
+        candidates = {r.model: r.text for r in prompt_responses if not r.error}
+        errored = sum(1 for r in prompt_responses if r.error)
+        if not candidates or (errored and len(candidates) < 2):
+            # Nothing left to compare (every response errored, or the errors left a single
+            # survivor that would win by default): record the prompt as not judged.
+            judgments.append(
+                ArenaJudgment(
+                    prompt_id=prompt.id,
+                    rationale=(
+                        f"not judged: {len(candidates)} valid response(s), "
+                        f"{errored} errored"
+                    ),
+                    parsed=False,
+                )
+            )
+            continue
         try:
             response = judge_backend.generate(
                 BackendGenerateRequest(
