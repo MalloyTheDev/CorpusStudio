@@ -16,13 +16,22 @@ MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 
 def read_bounded_json(response: Any, max_bytes: int = MAX_RESPONSE_BYTES) -> dict[str, Any]:
-    """Read + parse a JSON HTTP response with a byte cap. Raises ValueError on overflow - the evaluator and
-    health paths already treat ValueError as a transient backend error, so an oversized body isolates one
-    row (null-with-reason) rather than OOM-crashing the whole batch. Never a silent truncation."""
+    """Read + parse a JSON HTTP response with a byte cap. Raises ValueError on overflow, on a
+    non-object body, or when nesting overflows the JSON scanner. The evaluator and health paths
+    already treat ValueError as a backend error, so a bad body isolates one row rather than
+    aborting the whole batch. Never a silent truncation."""
     body = response.read(max_bytes + 1)
     if len(body) > max_bytes:
         raise ValueError(f"backend response exceeded {max_bytes} bytes (runaway or hostile server)")
-    return json.loads(body.decode("utf-8"))
+    try:
+        parsed = json.loads(body.decode("utf-8"))
+    except RecursionError as exc:
+        raise ValueError("backend response nesting too deep") from exc
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"backend response is not valid JSON: {exc.msg}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("backend response is not a JSON object")
+    return parsed
 
 
 class ModelBackendConfig(BaseModel):

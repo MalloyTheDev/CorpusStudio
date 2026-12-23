@@ -109,3 +109,5 @@ def test_read_bounded_json_parses_small_and_rejects_oversized_bodies():
     assert read_bounded_json(_FakeResponse(b'{"ok": 1}'), max_bytes=1000) == {"ok": 1}
     with pytest.raises(ValueError, match="exceeded"):
         read_bounded_json(_FakeResponse(b"x" * 5000), max_bytes=100)
+    with pytest.raises(ValueError, match="not a JSON object"):
+        read_bounded_json(_FakeResponse(b"[]"), max_bytes=1000)
