@@ -40,7 +40,8 @@ class BenchmarkReport(BaseModel):
     examples_tested: int = 0
     best_model: str = ""
     worst_model: str = ""
-    score_spread: float | None = 0.0
+    score_spread: float | None = None
+    score_spread_unavailable_reason: str | None = None
     models: list[BenchmarkModelSummary] = Field(default_factory=list)
     commonly_failed_examples: list[str] = Field(default_factory=list)
 
@@ -71,9 +72,23 @@ def _coverage(report: EvaluationReport) -> float:
 
 def build_benchmark_report(dataset: str, reports: list[EvaluationReport]) -> BenchmarkReport:
     if not reports:
-        return BenchmarkReport(dataset=dataset)
+        return BenchmarkReport(
+            dataset=dataset,
+            score_spread=None,
+            score_spread_unavailable_reason="fewer than two comparable models",
+        )
 
-    reference = max(reports, key=lambda report: (_measured_count(report), report.model))
+    # Reference selection: most measured rows, then highest measured coverage,
+    # then lexicographically first model name. Alphabetical last-name must not
+    # decide a measured-count tie.
+    reference = min(
+        reports,
+        key=lambda report: (
+            -_measured_count(report),
+            -_coverage(report),
+            report.model,
+        ),
+    )
     reference_ids = _measured_ids(reference)
 
     comparable = [
@@ -148,11 +163,15 @@ def build_benchmark_report(dataset: str, reports: list[EvaluationReport]) -> Ben
     best_model = comparable_ranked[0].model if comparable_ranked else ""
     worst_model = comparable_ranked[-1].model if comparable_ranked else ""
     spread = None
-    if (
-        comparable_ranked
-        and comparable_ranked[0].average_score is not None
-        and comparable_ranked[-1].average_score is not None
+    spread_reason = None
+    if len(comparable_ranked) < 2:
+        spread_reason = "fewer than two comparable models"
+    elif (
+        comparable_ranked[0].average_score is None
+        or comparable_ranked[-1].average_score is None
     ):
+        spread_reason = "comparable models have no measured average_score"
+    else:
         spread = round(
             comparable_ranked[0].average_score - comparable_ranked[-1].average_score, 2
         )
@@ -163,7 +182,8 @@ def build_benchmark_report(dataset: str, reports: list[EvaluationReport]) -> Ben
         examples_tested=max((report.examples_tested for report in reports), default=0),
         best_model=best_model,
         worst_model=worst_model,
-        score_spread=spread if spread is not None else 0.0,
+        score_spread=spread,
+        score_spread_unavailable_reason=spread_reason,
         models=summaries,
         commonly_failed_examples=commonly_failed,
     )

@@ -174,6 +174,34 @@ def test_ai_assist_survives_deeply_nested_json():
     assert warnings
 
 
+def test_openai_list_content_joins_text_parts_and_ignores_non_text():
+    body = (
+        b'{"choices":[{"message":{"content":['
+        b'{"type":"text","text":"hello "},'
+        b'{"type":"image_url","image_url":{"url":"http://x"}},'
+        b'{"text":"world"}'
+        b"]}}]}"
+    )
+    backend = OpenAICompatibleBackend(
+        ModelBackendConfig(provider_name="openai_compatible", base_url="http://h/v1", model_name="m"),
+        opener=_opener_for(body),
+        retry_policy=RetryPolicy.single(),
+    )
+    response = backend.generate(BackendGenerateRequest(prompt="p"))
+    assert response.text == "hello world"
+
+
+def test_openai_empty_string_content_falls_back_to_choice_text():
+    body = b'{"choices":[{"message":{"content":""},"text":"fallback answer"}]}'
+    backend = OpenAICompatibleBackend(
+        ModelBackendConfig(provider_name="openai_compatible", base_url="http://h/v1", model_name="m"),
+        opener=_opener_for(body),
+        retry_policy=RetryPolicy.single(),
+    )
+    response = backend.generate(BackendGenerateRequest(prompt="p"))
+    assert response.text == "fallback answer"
+
+
 def test_arena_parse_judgment_rejects_nonfinite_and_clamps_out_of_range():
     clamped = parse_judgment(
         "p",
@@ -190,3 +218,14 @@ def test_arena_parse_judgment_rejects_nonfinite_and_clamps_out_of_range():
     assert "A" not in nonfinite.scores
     assert nonfinite.scores["B"] == 10.0
     assert nonfinite.winner != "A" or "A" not in nonfinite.scores
+
+
+def test_arena_nan_winner_score_is_dropped_and_cannot_win():
+    judgment = parse_judgment(
+        "p",
+        {"A": "x", "B": "y"},
+        '{"scores": {"A": NaN, "B": 10}, "winner": "A"}',
+    )
+    assert "A" not in judgment.scores
+    assert judgment.scores == {"B": 10.0}
+    assert judgment.winner == "B"
