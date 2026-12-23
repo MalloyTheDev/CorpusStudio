@@ -101,10 +101,12 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
     from corpus_studio.platform.execution_config import (  # noqa: PLC0415
         ExecutionConfigurationError,
         verify_loader_policy_supported,
+        verify_sealed_formatter,
     )
 
     try:
         verify_loader_policy_supported(execution, lane="reward")
+        verify_sealed_formatter(execution)
     except ExecutionConfigurationError as exc:
         raise RewardWorkerError(str(exc)) from exc
 
