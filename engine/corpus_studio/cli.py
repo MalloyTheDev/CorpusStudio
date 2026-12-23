@@ -4434,6 +4434,16 @@ def split(
     train_ratio: float = 0.9,
     validation_ratio: float = 0.05,
     seed: int = 42,
+    group_by: Optional[str] = typer.Option(
+        None,
+        "--group-by",
+        help="Top-level field name for deterministic group-aware splitting (no dotted paths).",
+    ),
+    allow_missing_group: bool = typer.Option(
+        False,
+        "--allow-missing-group",
+        help="When --group-by is set, place rows missing the key into singleton groups with a warning.",
+    ),
 ):
     """Validate and split JSONL into train, validation, and test files."""
     if train_ratio <= 0 or validation_ratio < 0 or train_ratio + validation_ratio >= 1:
@@ -4445,12 +4455,18 @@ def split(
     _exit_if_invalid(report)
 
     rows = list(read_jsonl(input_path))
-    split_result = random_split(
-        rows,
-        train_ratio=train_ratio,
-        validation_ratio=validation_ratio,
-        seed=seed,
-    )
+    try:
+        split_result = random_split(
+            rows,
+            train_ratio=train_ratio,
+            validation_ratio=validation_ratio,
+            seed=seed,
+            group_by=group_by,
+            allow_missing_group=allow_missing_group,
+        )
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1)
 
     write_jsonl(split_result.train, output_dir / "train.jsonl")
     write_jsonl(split_result.validation, output_dir / "validation.jsonl")
@@ -4460,11 +4476,13 @@ def split(
         split_result.train,
         split_result.validation,
         split_result.test,
+        group_by=group_by,
     )
     warnings = _build_split_warnings(
         len(split_result.validation),
         len(split_result.test),
     )
+    warnings.extend(split_result.warnings)
     if leakage.leaked_group_count > 0:
         warnings.append(
             f"{leakage.rows_shared_across_splits} row(s) in "
@@ -4472,25 +4490,55 @@ def split(
             "splits (train/test leakage); dedupe before training to avoid "
             "inflated evaluation scores."
         )
+    if leakage.leaked_group_keys_count > 0:
+        warnings.append(
+            f"{leakage.leaked_group_keys_count} group key(s) on {group_by!r} cross split boundaries."
+        )
 
-    typer.echo(
-        json.dumps(
-            {
+    payload: dict[str, Any] = {
+        "train": len(split_result.train),
+        "validation": len(split_result.validation),
+        "test": len(split_result.test),
+        "output_dir": str(output_dir),
+        "train_ratio": train_ratio,
+        "validation_ratio": validation_ratio,
+        "test_ratio": test_ratio,
+        "seed": seed,
+        "rows_shared_across_splits": leakage.rows_shared_across_splits,
+        "leakage": leakage.model_dump(),
+        "warnings": warnings,
+    }
+    if group_by is not None:
+        from corpus_studio.platform.contracts import SplitManifest  # noqa: PLC0415
+
+        assert split_result.achieved_ratios is not None
+        assert split_result.assignment_digest is not None
+        manifest = SplitManifest(
+            group_key=split_result.group_key,
+            seed=seed,
+            target_ratios={
+                "train": train_ratio,
+                "validation": validation_ratio,
+                "test": test_ratio,
+            },
+            achieved_ratios=split_result.achieved_ratios,
+            row_counts={
                 "train": len(split_result.train),
                 "validation": len(split_result.validation),
                 "test": len(split_result.test),
-                "output_dir": str(output_dir),
-                "train_ratio": train_ratio,
-                "validation_ratio": validation_ratio,
-                "test_ratio": test_ratio,
-                "seed": seed,
-                "rows_shared_across_splits": leakage.rows_shared_across_splits,
-                "leakage": leakage.model_dump(),
-                "warnings": warnings,
             },
-            indent=2,
+            group_counts=split_result.group_counts,
+            assignment_digest=split_result.assignment_digest,
         )
-    )
+        manifest_path = output_dir / "split_manifest.json"
+        manifest_path.write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        payload["group_key"] = split_result.group_key
+        payload["group_counts"] = split_result.group_counts
+        payload["achieved_ratios"] = split_result.achieved_ratios
+        payload["assignment_digest"] = split_result.assignment_digest
+        payload["split_manifest"] = manifest.model_dump(mode="json")
+
+    typer.echo(json.dumps(payload, indent=2))
 
 
 @app.command("eval-run")

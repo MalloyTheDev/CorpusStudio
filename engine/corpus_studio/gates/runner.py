@@ -149,8 +149,10 @@ def run_split_gate(
     test: list[dict[str, Any]],
     target: str = "split",
     generated_at: str | None = None,
+    *,
+    group_by: str | None = None,
 ) -> GateReport:
-    leakage = detect_split_leakage(train, validation, test)
+    leakage = detect_split_leakage(train, validation, test, group_by=group_by)
     return GateReport.build(
         GateScope.SPLIT, target, [leakage_gate(leakage, GateScope.SPLIT)], generated_at
     )

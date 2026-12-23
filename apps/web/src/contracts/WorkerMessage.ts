@@ -723,6 +723,13 @@ export type KlTarget = number | null;
 export type TrustRemoteCode6 = false;
 export type UseSafetensors5 = true;
 export type Seed6 = number;
+export type AssignmentDigest = string;
+export type ContractVersion17 = "1.0.0";
+export type GroupCounts = {
+  [k: string]: number;
+} | null;
+export type GroupKey = string | null;
+export type Seed7 = number;
 export type CheckpointDir = string;
 export type CheckpointId = string;
 export type CheckpointManifestHash = string;
@@ -732,7 +739,7 @@ export type ExecutionConfigurationHash = string | null;
 export type Pid = number | null;
 export type ProcessStartedAt = string | null;
 export type RunId1 = string;
-export type ContractVersion17 = "1.0.0";
+export type ContractVersion18 = "1.0.0";
 export type Detail1 = string | null;
 export type DetectedAt = string | null;
 export type ExceptionType = string | null;
@@ -755,7 +762,7 @@ export type FitClass =
   | "ACCIDENTAL_WDDM_SPILL"
   | "THRASHING"
   | "FAIL";
-export type ContractVersion18 = "1.0.0";
+export type ContractVersion19 = "1.0.0";
 export type DeviceCapacityBytes = number | null;
 export type EstimatedPeakBytes = number | null;
 export type HeadroomBytes = number | null;
@@ -777,7 +784,7 @@ export type RunId2 = string | null;
 export type Signal = string | null;
 export type Action = "cancel" | "pause" | "resume" | "checkpoint_now";
 export type RunId3 = string;
-export type ContractVersion19 = "1.0.0";
+export type ContractVersion20 = "1.0.0";
 export type EmittedAt = string;
 export type Epoch = number | null;
 export type EventType =
@@ -907,7 +914,7 @@ export type PidAlive = boolean;
 export type RunId5 = string;
 export type ArtifactId = string;
 export type BaseModel1 = string | null;
-export type ContractVersion20 = "1.0.0";
+export type ContractVersion21 = "1.0.0";
 export type CreatedAt1 = string | null;
 export type CheapFingerprint = string | null;
 export type ContentHash = string | null;
@@ -923,7 +930,7 @@ export type Artifacts = ArtifactManifest[];
 export type AdapterApplied = boolean | null;
 export type Backend = string | null;
 export type ChatTemplateApplied = boolean | null;
-export type ContractVersion21 = "1.0.0";
+export type ContractVersion22 = "1.0.0";
 export type DatasetFingerprint = string | null;
 export type Name3 = string;
 export type VersionRef = string | null;
@@ -956,7 +963,7 @@ export type RunId6 = string;
 export type ArtifactIds = string[];
 export type BaseModel2 = string;
 export type Checkpoints = string[];
-export type ContractVersion22 = "1.0.0";
+export type ContractVersion23 = "1.0.0";
 export type CreatedAt2 = string;
 export type AfterEvalModel = string | null;
 export type AfterEvalRef = string | null;
@@ -1505,6 +1512,7 @@ export interface RunPlan {
   resolved_rollout_execution?: ResolvedRolloutExecutionConfiguration | null;
   seed?: Seed6;
   sequence: SequenceSpec;
+  split_manifest?: SplitManifest | null;
   task_type: TaskType;
   training_config_snapshot?: TrainingConfigSnapshot;
 }
@@ -2304,6 +2312,28 @@ export interface StabilityController {
   kl_coefficient: KlCoefficient;
   kl_target?: KlTarget;
 }
+/**
+ * Sealable dataset split manifest recording group-aware split provenance (#955).
+ */
+export interface SplitManifest {
+  achieved_ratios: AchievedRatios;
+  assignment_digest: AssignmentDigest;
+  contract_version?: ContractVersion17;
+  group_counts?: GroupCounts;
+  group_key?: GroupKey;
+  row_counts: RowCounts;
+  seed: Seed7;
+  target_ratios: TargetRatios;
+}
+export interface AchievedRatios {
+  [k: string]: number;
+}
+export interface RowCounts {
+  [k: string]: number;
+}
+export interface TargetRatios {
+  [k: string]: number;
+}
 export interface TrainingConfigSnapshot {
   [k: string]: unknown;
 }
@@ -2330,7 +2360,7 @@ export interface RunAcceptedBody {
  * fused-attention deadlock) vs an ACCIDENTAL_SPILL vs a CONTROLLED_OFFLOAD. NEW.
  */
 export interface FailureRecord {
-  contract_version?: ContractVersion17;
+  contract_version?: ContractVersion18;
   detail?: Detail1;
   detected_at?: DetectedAt;
   exception_type?: ExceptionType;
@@ -2354,7 +2384,7 @@ export interface FailureRecord {
 export interface FitClassification {
   attention_path?: AttentionImpl | null;
   classification: FitClass;
-  contract_version?: ContractVersion18;
+  contract_version?: ContractVersion19;
   device_capacity_bytes?: DeviceCapacityBytes;
   estimated_peak_bytes?: EstimatedPeakBytes;
   headroom_bytes?: HeadroomBytes;
@@ -2388,7 +2418,7 @@ export interface RunControlBody {
  * streaming telemetry today (run_registry is a durable per-run record, not an event stream).
  */
 export interface RunEvent {
-  contract_version?: ContractVersion19;
+  contract_version?: ContractVersion20;
   emitted_at: EmittedAt;
   epoch?: Epoch;
   event_type: EventType;
@@ -2526,7 +2556,7 @@ export interface TerminalResultBody {
 export interface ArtifactManifest {
   artifact_id: ArtifactId;
   base_model?: BaseModel1;
-  contract_version?: ContractVersion20;
+  contract_version?: ContractVersion21;
   created_at?: CreatedAt1;
   integrity?: ArtifactIntegrity | null;
   kind?: Kind3;
@@ -2555,7 +2585,7 @@ export interface ArtifactIntegrity {
  */
 export interface EvaluationResult {
   as_served?: AsServed | null;
-  contract_version?: ContractVersion21;
+  contract_version?: ContractVersion22;
   dataset?: EvalDataset | null;
   eval_id: EvalId;
   gate?: EvalGate | null;
@@ -2634,7 +2664,7 @@ export interface RunManifest {
   artifact_ids?: ArtifactIds;
   base_model?: BaseModel2;
   checkpoints?: Checkpoints;
-  contract_version?: ContractVersion22;
+  contract_version?: ContractVersion23;
   created_at: CreatedAt2;
   dataset_ref?: Ref | null;
   environment_ref?: Ref | null;

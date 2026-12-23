@@ -5527,6 +5527,19 @@ class PhysicalExecutionSpec(ContractModel):
         return self
 
 
+class SplitManifest(ContractModel):
+    """Sealable dataset split manifest recording group-aware split provenance (#955)."""
+
+    contract_version: CONTRACT_VERSION_LITERAL = "1.0.0"
+    group_key: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    seed: int = Field(ge=0)
+    target_ratios: dict[str, float]
+    achieved_ratios: dict[str, float]
+    row_counts: dict[str, int]
+    group_counts: dict[str, int] | None = Field(default=None, exclude_if=lambda value: value is None)
+    assignment_digest: str = Field(pattern=SHA256_PATTERN)
+
+
 class RunPlan(ContractModel):
     """The IMMUTABLE, fully-resolved execution plan the core dispatches to a worker: no ambiguity is
     left for the worker to decide. Formalizes + hardens config_templates.TrainingConfigTemplate. Key
@@ -5602,6 +5615,9 @@ class RunPlan(ContractModel):
     parameter_accounting_ref: Ref | None = None
     # ``None`` identifies a legacy plan. The planner always emits a fully resolved spec for new plans.
     physical_execution: PhysicalExecutionSpec | None = None
+    # Optional dataset split manifest covered by plan_hash when present; omitted when None so
+    # already-sealed RunPlans verify unchanged (#955).
+    split_manifest: SplitManifest | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _validate_physical_plan(self) -> RunPlan:

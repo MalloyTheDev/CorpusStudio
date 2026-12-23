@@ -3518,6 +3518,85 @@
       "title": "SequenceSpec",
       "type": "object"
     },
+    "SplitManifest": {
+      "additionalProperties": false,
+      "description": "Sealable dataset split manifest recording group-aware split provenance (#955).",
+      "properties": {
+        "achieved_ratios": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Achieved Ratios",
+          "type": "object"
+        },
+        "assignment_digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Assignment Digest",
+          "type": "string"
+        },
+        "contract_version": {
+          "const": "1.0.0",
+          "default": "1.0.0",
+          "title": "Contract Version",
+          "type": "string"
+        },
+        "group_counts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group Counts"
+        },
+        "group_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group Key"
+        },
+        "row_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Row Counts",
+          "type": "object"
+        },
+        "seed": {
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "target_ratios": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Target Ratios",
+          "type": "object"
+        }
+      },
+      "required": [
+        "seed",
+        "target_ratios",
+        "achieved_ratios",
+        "row_counts",
+        "assignment_digest"
+      ],
+      "title": "SplitManifest",
+      "type": "object"
+    },
     "StabilityController": {
       "additionalProperties": false,
       "description": "The sealed on-policy stability controls (S5b) - the guardrails that keep an on-policy update from\nreward-hacking or collapsing. The KL-to-reference penalty anchors the policy to the frozen base; the\nentropy bonus preserves exploration; advantage normalization stabilizes the group-relative signal; the\nclip range bounds the per-step policy change. Sealed like any execution field - no silent defaults.",
@@ -4299,6 +4378,17 @@
     },
     "sequence": {
       "$ref": "#/$defs/SequenceSpec"
+    },
+    "split_manifest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SplitManifest"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "task_type": {
       "$ref": "#/$defs/TaskType"
