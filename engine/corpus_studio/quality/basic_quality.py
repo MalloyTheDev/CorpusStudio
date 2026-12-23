@@ -11,6 +11,7 @@ from corpus_studio.quality.applicability import (
     free_text_leaf_paths,
     measure_applicability,
 )
+from corpus_studio.quality.image_near_dups import ImageNearDupReport
 from corpus_studio.quality.text import collect_text_values, tokenize_text_values
 from corpus_studio.schemas.base import DatasetSchema
 from corpus_studio.tokenization.estimate import estimate_tokens
@@ -99,11 +100,15 @@ class QualityReport(BaseModel):
     # they read. ``None`` means the applicability was never assessed (a report assembled by hand
     # from counts, with no rows to measure) - not that every signal applied.
     applicability: QualityApplicability | None = None
+    image_duplicate_count: int = 0
+    image_near_dup_report: ImageNearDupReport | None = None
 
 
 def build_basic_quality_report(
     rows: list[dict],
     schema: DatasetSchema | None = None,
+    *,
+    image_near_dup_report: ImageNearDupReport | None = None,
 ) -> QualityReport:
     """Build the quality report, skipping the signals ``schema``'s shape does not support.
 
@@ -178,6 +183,8 @@ def build_basic_quality_report(
         token_length_outliers=token_length_outliers,
         category_imbalances=category_imbalances,
         applicability=applicability,
+        image_duplicate_count=(image_near_dup_report.duplicate_count if image_near_dup_report is not None else 0),
+        image_near_dup_report=image_near_dup_report,
     )
 
 
