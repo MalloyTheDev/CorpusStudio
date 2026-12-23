@@ -52,6 +52,7 @@ Changes on `main` since October 3, 2026.
 
 ### Internal
 
+- The remaining "Eval Lab" and "Evaluation Lab" display text in the training evaluation handoff steps (`engine/corpus_studio/training/eval_handoff.py`) and in the description of the built-in evaluation schema (`schemas/builtin/evaluation.schema.json`) now reads "Evaluation Studio". (#1036, part of #541)
 - The required `web` check now always reports: the `web` workflow no longer uses a path filter, and it skips its build steps only when no web-related path changed. (#1012)
 - The security workflow gained a pip-audit job for the packaged engine's runtime dependencies, installed from the built wheel. (#1019)
 - The documented local gate now runs the same commands as the Linux CI job, including coverage. (#1010)
