@@ -1149,13 +1149,38 @@ class PreferenceRunner:
             PreferenceWorkerError,
             run_preference,
         )
-        from corpus_studio.training.trainer import TrainerError  # noqa: PLC0415
+        from corpus_studio.training.trainer import (  # noqa: PLC0415
+            SealedLaneDataRefusal,
+            SealedLaneTokenCoverage,
+            TrainerError,
+        )
 
         stages = _LaneStages(ctx)
+
+        def _record_coverage(coverage: SealedLaneTokenCoverage) -> None:
+            ctx.emit_stage(
+                StageMarker.truncation_analysis, coverage.summary(), payload=coverage.evidence()
+            )
+
         try:
             result = run_preference(
-                execution, dataset=dataset, output_dir=str(scoped_output), stage_callback=stages
+                execution,
+                dataset=dataset,
+                output_dir=str(scoped_output),
+                stage_callback=stages,
+                coverage_callback=_record_coverage,
             )
+        except SealedLaneDataRefusal as exc:
+            raise RunnerFailure(
+                str(exc),
+                taxonomy=FailureTaxonomy.UNSUPPORTED_CONFIGURATION,
+                stage=stages.last,
+                remediation=(
+                    _FULL_FINETUNE_DATA_REMEDIATION
+                    if exc.policy_refusal
+                    else _FULL_FINETUNE_DATA_FAILURE_REMEDIATION
+                ),
+            ) from exc
         except PreferenceWorkerError as exc:
             raise RunnerFailure(
                 str(exc),
@@ -1239,13 +1264,38 @@ class RewardRunner:
             RewardWorkerError,
             run_reward,
         )
-        from corpus_studio.training.trainer import TrainerError  # noqa: PLC0415
+        from corpus_studio.training.trainer import (  # noqa: PLC0415
+            SealedLaneDataRefusal,
+            SealedLaneTokenCoverage,
+            TrainerError,
+        )
 
         stages = _LaneStages(ctx)
+
+        def _record_coverage(coverage: SealedLaneTokenCoverage) -> None:
+            ctx.emit_stage(
+                StageMarker.truncation_analysis, coverage.summary(), payload=coverage.evidence()
+            )
+
         try:
             result = run_reward(
-                execution, dataset=dataset, output_dir=str(scoped_output), stage_callback=stages
+                execution,
+                dataset=dataset,
+                output_dir=str(scoped_output),
+                stage_callback=stages,
+                coverage_callback=_record_coverage,
             )
+        except SealedLaneDataRefusal as exc:
+            raise RunnerFailure(
+                str(exc),
+                taxonomy=FailureTaxonomy.UNSUPPORTED_CONFIGURATION,
+                stage=stages.last,
+                remediation=(
+                    _FULL_FINETUNE_DATA_REMEDIATION
+                    if exc.policy_refusal
+                    else _FULL_FINETUNE_DATA_FAILURE_REMEDIATION
+                ),
+            ) from exc
         except RewardWorkerError as exc:
             raise RunnerFailure(
                 str(exc),
@@ -1330,13 +1380,38 @@ class RolloutRunner:
             RolloutWorkerError,
             run_rollout,
         )
-        from corpus_studio.training.trainer import TrainerError  # noqa: PLC0415
+        from corpus_studio.training.trainer import (  # noqa: PLC0415
+            SealedLaneDataRefusal,
+            SealedLaneTokenCoverage,
+            TrainerError,
+        )
 
         stages = _LaneStages(ctx)
+
+        def _record_coverage(coverage: SealedLaneTokenCoverage) -> None:
+            ctx.emit_stage(
+                StageMarker.truncation_analysis, coverage.summary(), payload=coverage.evidence()
+            )
+
         try:
             result = run_rollout(
-                execution, dataset=dataset, output_dir=str(scoped_output), stage_callback=stages
+                execution,
+                dataset=dataset,
+                output_dir=str(scoped_output),
+                stage_callback=stages,
+                coverage_callback=_record_coverage,
             )
+        except SealedLaneDataRefusal as exc:
+            raise RunnerFailure(
+                str(exc),
+                taxonomy=FailureTaxonomy.UNSUPPORTED_CONFIGURATION,
+                stage=stages.last,
+                remediation=(
+                    _FULL_FINETUNE_DATA_REMEDIATION
+                    if exc.policy_refusal
+                    else _FULL_FINETUNE_DATA_FAILURE_REMEDIATION
+                ),
+            ) from exc
         except RolloutWorkerError as exc:
             raise RunnerFailure(
                 str(exc),

@@ -199,7 +199,7 @@ def test_rollout_runner_dispatches_and_reports_worker_evidence(monkeypatch, tmp_
     _skip_loader_admission(monkeypatch)
     success = _success()
 
-    def _fake_run_rollout(execution, *, dataset, output_dir=None, stage_callback=None):
+    def _fake_run_rollout(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None):
         # the worker receives the rows parsed from the verified sealed bytes, never a path to reopen
         assert dataset.content_sha256 == execution.inputs.dataset.content_sha256
         assert dataset.rows == (_PROMPT,)
@@ -229,7 +229,7 @@ def test_rollout_runner_maps_a_worker_error_to_a_classified_failure(monkeypatch,
 
     _skip_loader_admission(monkeypatch)
 
-    def _boom(execution, *, dataset, output_dir=None, stage_callback=None):
+    def _boom(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None):
         raise rollout_worker.RolloutWorkerError("nf4 requires CUDA")
 
     monkeypatch.setattr(rollout_worker, "run_rollout", _boom)

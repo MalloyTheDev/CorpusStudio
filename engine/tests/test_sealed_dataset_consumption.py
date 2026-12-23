@@ -422,7 +422,7 @@ def test_same_bytes_run_is_admitted_with_the_consumed_digest_on_its_event_stream
     execution = plan.resolved_reward_execution
     sealed_digest = execution.inputs.dataset.content_sha256
 
-    def _fake_run_reward(execution, *, dataset, output_dir=None, stage_callback=None):
+    def _fake_run_reward(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None):
         assert isinstance(dataset, VerifiedDataset)
         assert dataset.content_sha256 == sealed_digest
         assert list(dataset.rows) == rows_for("SEALED")
