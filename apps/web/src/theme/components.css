@@ -50,6 +50,22 @@
 .cs-btn:hover {
   background: var(--cs-hover);
 }
+.cs-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cs-theme-toggle-mark {
+  line-height: 1;
+}
+.cs-theme-toggle[aria-pressed="true"] {
+  background: var(--cs-accent-soft);
+  color: var(--cs-accent-ink);
+  font-weight: 600;
+}
+.cs-theme-toggle[aria-pressed="true"]:hover {
+  background: var(--cs-accent-soft);
+}
 
 .cs-body {
   padding: 22px 24px 40px;
