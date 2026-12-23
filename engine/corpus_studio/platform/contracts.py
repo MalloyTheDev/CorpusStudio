@@ -6008,7 +6008,8 @@ class EvaluationResult(ContractModel):
     number is never presented as a quality signal without saying what produced it. Formalizes
     evaluation/reports.EvaluationReport + gates/models.GateReport."""
 
-    contract_version: Literal["1.1.0"] = "1.1.0"
+    # Writers emit 1.1.0. Readers still accept 1.0.0 and 1.0.1 documents.
+    contract_version: Literal["1.0.0", "1.0.1", "1.1.0"] = "1.1.0"
     eval_id: str = Field(min_length=1)
     generated_at: str | None = None
     target: EvalTarget
