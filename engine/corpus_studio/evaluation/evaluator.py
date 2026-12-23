@@ -189,11 +189,25 @@ def _evaluate_example(
     # flags a "reasoning" model that emitted no reasoning.
     scoring_output = response.text
     reasoning_missing = False
+    reasoning_truncated = False
     if config.reasoning:
         from corpus_studio.training.traces import answer_for_scoring  # noqa: PLC0415
 
-        scoring_output, had_reasoning = answer_for_scoring(response.text)
+        scoring_output, had_reasoning, reasoning_truncated = answer_for_scoring(response.text)
         reasoning_missing = not had_reasoning
+        if reasoning_truncated:
+            # The model started reasoning and never produced an answer. That is a
+            # measured miss (score 0), not an unavailable infrastructure failure.
+            return EvaluationExampleResult(
+                example_id=example.example_id,
+                prompt=example.prompt,
+                expected_output=example.expected_output,
+                model_output=response.text,
+                score=0.0,
+                passed=False,
+                tags=example.tags or config.tags,
+                notes="reasoning_truncated",
+            )
 
     try:
         scored = active_scorer.score(example.prompt, example.expected_output, scoring_output)

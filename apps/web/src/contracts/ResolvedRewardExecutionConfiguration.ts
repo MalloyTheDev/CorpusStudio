@@ -140,6 +140,8 @@ export type QuantizationMode1 = "none" | "int8" | "int4" | "nf4" | "fp4" | "gptq
 export type Family = "pairwise";
 export type LossType = "bradley_terry";
 export type Margin = number;
+export type MinHeldoutAccuracy = number;
+export type MinHeldoutPairs = number;
 export type OutputDirection = "higher_is_better";
 export type ScorePooling = "last_token";
 export type RuntimeMode = "training" | "cpu_toy";
@@ -406,6 +408,8 @@ export interface RewardModelingSpec {
   family?: Family;
   loss_type?: LossType;
   margin?: Margin;
+  min_heldout_accuracy?: MinHeldoutAccuracy;
+  min_heldout_pairs?: MinHeldoutPairs;
   output_direction?: OutputDirection;
   score_pooling?: ScorePooling;
 }

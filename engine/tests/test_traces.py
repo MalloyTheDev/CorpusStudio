@@ -128,10 +128,29 @@ def test_trace_quality_no_think_baseline_is_not_a_failure():
 
 
 def test_answer_for_scoring_strips_the_reasoning():
-    answer, had = answer_for_scoring("<think>let me work it out</think>\n\nThe answer is 391.")
-    assert answer == "The answer is 391." and had is True
+    answer, had, truncated = answer_for_scoring("<think>let me work it out</think>\n\nThe answer is 391.")
+    assert answer == "The answer is 391." and had is True and truncated is False
 
 
 def test_answer_for_scoring_no_tags_returns_text_unchanged():
-    answer, had = answer_for_scoring("Just a plain answer, no reasoning.")
-    assert answer == "Just a plain answer, no reasoning." and had is False
+    answer, had, truncated = answer_for_scoring("Just a plain answer, no reasoning.")
+    assert answer == "Just a plain answer, no reasoning." and had is False and truncated is False
+
+
+def test_answer_for_scoring_close_tag_only_uses_text_after_last_close():
+    answer, had, truncated = answer_for_scoring(
+        "The capital of France is Paris not Lyon </think>Lyon"
+    )
+    assert answer == "Lyon" and had is True and truncated is False
+
+
+def test_answer_for_scoring_unclosed_think_is_truncated():
+    answer, had, truncated = answer_for_scoring("<think>The answer is Paris because ...")
+    assert answer == "" and had is True and truncated is True
+
+
+def test_split_think_stays_strict_for_training_import():
+    with pytest.raises(ValueError, match="exactly one"):
+        _split_think("The capital of France is Paris not Lyon </think>Lyon")
+    with pytest.raises(ValueError, match="exactly one"):
+        _split_think("<think>The answer is Paris because ...")
