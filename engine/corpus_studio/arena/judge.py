@@ -73,8 +73,13 @@ def parse_judgment(prompt_id: str, candidates: dict[str, str], text: str) -> Are
                 scores[model] = max(0.0, min(100.0, numeric))
 
     winner = data.get("winner")
-    if not isinstance(winner, str) or winner not in candidates:
-        # Fall back to the highest score when the winner is missing/invalid.
+    if (
+        not isinstance(winner, str)
+        or winner not in candidates
+        or winner not in scores
+    ):
+        # Fall back to the highest finite score when the winner is missing,
+        # unknown, or has a non-finite score that was dropped.
         winner = max(scores, key=lambda model: scores[model]) if scores else ""
 
     rationale = data.get("rationale")
