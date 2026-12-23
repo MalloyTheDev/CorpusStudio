@@ -14,32 +14,23 @@ from typing import IO, Any
 # orjson: orjson.JSONDecodeError, which is itself a subclass of json.JSONDecodeError), so every
 # caller's (OSError, ValueError) handler keeps working unchanged either way.
 #
-# The two parsers do not agree on every input, so each path is normalized to the stricter answer:
+# The two parsers do not agree on every input:
 #
 # * NaN, Infinity and -Infinity are not JSON (RFC 8259). orjson rejects them; stdlib json accepts
 #   them by default, and also turns an overflowing literal such as 1e400 into inf. The stdlib path
 #   rejects all of these with a ValueError, so a non-finite float never enters a dataset row.
 # * An integer literal outside the range orjson keeps exactly (below -2**63 or above 2**64 - 1) is
-#   silently returned by orjson as a float, or rejected when it overflows a double, while stdlib
-#   json returns the exact int. When a line holds such a literal outside a string, the orjson path
-#   parses it with the stdlib path instead, so large integers such as ids keep their exact value.
+#   returned by orjson as a rounded float, or rejected when it overflows a double, while stdlib
+#   json returns the exact int. This difference is left as it is on the orjson path here.
 #
-# Other divergences remain and are not normalized here: error message wording, lone surrogate
-# escapes and orjson's nesting depth limit.
+# Other divergences that remain: error message wording, lone surrogate escapes and orjson's
+# nesting depth limit.
 
 _orjson: Any = None
 try:  # pragma: no cover - depends on whether the optional accelerator is installed
     import orjson as _orjson
 except ImportError:  # pragma: no cover - stdlib fallback path
     pass
-
-# The inclusive integer range orjson returns exactly; outside it orjson yields a float (or an error).
-_ORJSON_INT_MIN = -(2**63)
-_ORJSON_INT_MAX = 2**64 - 1
-# No integer literal shorter than this can fall outside that range.
-_MIN_WIDE_INT_DIGITS = 19
-# JSON numbers use ASCII digits only; ``str.isdigit`` also accepts other Unicode digits.
-_ASCII_DIGITS = frozenset("0123456789")
 
 
 def _reject_constant(name: str) -> Any:
@@ -70,54 +61,7 @@ def _stdlib_loads(line: str) -> Any:
     return value
 
 
-def _has_integer_beyond_orjson_range(line: str) -> bool:
-    """Whether ``line`` holds an integer literal outside orjson's exact range, outside any string."""
-    index = 0
-    length = len(line)
-    while index < length:
-        char = line[index]
-        if char == '"':
-            index += 1
-            while index < length and line[index] != '"':
-                index += 2 if line[index] == "\\" else 1
-            index += 1
-            continue
-        if char == "-" or char in _ASCII_DIGITS:
-            start = index
-            if char == "-":
-                index += 1
-                if index >= length or line[index] not in _ASCII_DIGITS:
-                    continue
-            digits_start = index
-            while index < length and line[index] in _ASCII_DIGITS:
-                index += 1
-            is_float = False
-            if index < length and line[index] == ".":
-                is_float = True
-                index += 1
-                while index < length and line[index] in _ASCII_DIGITS:
-                    index += 1
-            if index < length and line[index] in "eE":
-                is_float = True
-                index += 1
-                if index < length and line[index] in "+-":
-                    index += 1
-                while index < length and line[index] in _ASCII_DIGITS:
-                    index += 1
-            if not is_float and index - digits_start >= _MIN_WIDE_INT_DIGITS:
-                number = int(line[start:index])
-                if number < _ORJSON_INT_MIN or number > _ORJSON_INT_MAX:
-                    return True
-            continue
-        index += 1
-    return False
-
-
 def _orjson_loads(line: str) -> Any:
-    # A line holding an integer literal outside orjson's exact range is parsed by the stdlib path,
-    # whether orjson would round it to a float or reject it as overflowing a double.
-    if _has_integer_beyond_orjson_range(line):
-        return _stdlib_loads(line)
     return _orjson.loads(line)
 
 
