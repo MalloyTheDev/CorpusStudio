@@ -26,12 +26,15 @@ GPU run). Only the small pure helpers are base-gate tested."""
 
 from __future__ import annotations
 
+import math
 import types
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from corpus_studio.platform.contracts import (
     ResolvedRewardExecutionConfiguration,
+    RewardModelingSpec,
     RewardSuccessEvidence,
 )
 
@@ -313,12 +316,55 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
                 f"the held-out reward evaluation refused the pairs: {exc}"
             ) from exc
 
+    accuracy, pairs_evaluated = enforce_reward_promotion_gate(heldout, execution.reward)
     return RewardRunResult(
         output_dir=str(out),
         success_evidence=build_reward_success_evidence(
             str(out),
             execution_evidence,
-            heldout_pairwise_accuracy=heldout["preference_accuracy"],
-            heldout_pairs_evaluated=heldout["n"],
+            heldout_pairwise_accuracy=accuracy,
+            heldout_pairs_evaluated=pairs_evaluated,
         ),
     )
+
+
+def enforce_reward_promotion_gate(
+    heldout: Mapping[str, Any] | None,
+    reward_spec: RewardModelingSpec,
+) -> tuple[float, int]:
+    """Enforce the sealed reward promotion gate (strict > accuracy, >= pair count, finite margins).
+
+    Treats missing, null, or non-finite eval aggregates as not promotable (fail closed).
+    """
+    if heldout is None:
+        raise RewardWorkerError(
+            "the held-out reward evaluation produced no aggregate; refusing promotion"
+        )
+    if not bool(heldout.get("all_finite", False)):
+        raise RewardWorkerError(
+            "the held-out reward evaluation produced non-finite margins; refusing promotion"
+        )
+    pairs_raw = heldout.get("n")
+    if isinstance(pairs_raw, bool) or not isinstance(pairs_raw, int):
+        raise RewardWorkerError(
+            f"the held-out reward evaluation reported an invalid pair count ({pairs_raw!r}); "
+            "refusing promotion"
+        )
+    if pairs_raw < reward_spec.min_heldout_pairs:
+        raise RewardWorkerError(
+            f"the held-out reward evaluation checked {pairs_raw} pairs, below the sealed minimum "
+            f"({reward_spec.min_heldout_pairs}); refusing promotion"
+        )
+    acc_raw = heldout.get("preference_accuracy")
+    if isinstance(acc_raw, bool) or not isinstance(acc_raw, (int, float)):
+        raise RewardWorkerError(
+            f"the held-out reward evaluation reported an invalid accuracy ({acc_raw!r}); "
+            "refusing promotion"
+        )
+    accuracy = float(acc_raw)
+    if not math.isfinite(accuracy) or accuracy <= reward_spec.min_heldout_accuracy:
+        raise RewardWorkerError(
+            f"the reward model held-out pairwise accuracy ({accuracy:.4f}) did not exceed the "
+            f"sealed minimum ({reward_spec.min_heldout_accuracy:.4f}); refusing promotion"
+        )
+    return accuracy, pairs_raw
