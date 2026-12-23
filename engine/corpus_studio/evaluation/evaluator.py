@@ -200,10 +200,11 @@ def _evaluate_example(
     except BACKEND_ERROR_TYPES as exc:
         # BACKEND_ERROR_TYPES = (OSError, ValueError), so this also covers JSON decode
         # errors (json.JSONDecodeError subclasses ValueError) from a judge response.
-        # Isolate a scorer failure (e.g. an LLM-judge backend outage or an unparseable
-        # judge response) to THIS row: the model output already succeeded, so keep it,
-        # record the row as a scored-0 failure, and finish the rest of the run — one bad
-        # judge call must not discard the whole evaluation. Mirrors the backend-error path.
+        # Isolate a scorer failure (e.g. an LLM-judge backend outage or a judge reply
+        # with no finite score) to THIS row: the model output already succeeded, so keep
+        # it, record the row as unavailable (notes=scorer_error), and finish the rest of
+        # the run. One bad judge call must not discard the whole evaluation, and a judge
+        # that produced no score is not a measured 0. Mirrors the backend-error path.
         return EvaluationExampleResult(
             example_id=example.example_id,
             prompt=example.prompt,
