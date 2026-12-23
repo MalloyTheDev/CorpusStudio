@@ -78,6 +78,7 @@ from corpus_studio.platform.contracts import (
     ExperienceSource,
     PolicyOptimizationSpec,
     StabilityController,
+    normalize_stability_controller_hash_payload,
     ResolvedPretrainingExecutionConfiguration,
     RunManifest,
     RunPlan,
@@ -474,6 +475,11 @@ def run_plan_hash_payload(plan: RunPlan) -> dict[str, Any]:
         reward_spec = reward_exec.get("reward")
         if isinstance(reward_spec, dict):
             normalize_reward_spec_hash_payload(reward_spec)
+    rollout_exec = payload.get("resolved_rollout_execution")
+    if isinstance(rollout_exec, dict):
+        stability = rollout_exec.get("stability")
+        if isinstance(stability, dict):
+            normalize_stability_controller_hash_payload(stability)
     return payload
 
 

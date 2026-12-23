@@ -27,6 +27,7 @@ from .contracts import (
     ResolvedRewardExecutionConfiguration,
     normalize_reward_spec_hash_payload,
     ResolvedRolloutExecutionConfiguration,
+    normalize_stability_controller_hash_payload,
     ResolvedPretrainingExecutionConfiguration,
     RunPlan,
 )
@@ -307,7 +308,11 @@ def rollout_execution_configuration_hash_for(
     """Seal an on-policy RL execution configuration exactly as the SFT/DPO/reward siblings are sealed
     (canonical JSON over every field but ``configuration_hash``). A separate function keeps the seals
     decoupled: the byte-locked SFT seal can never be perturbed by a rollout change."""
-    return canonical_sha256(config.model_dump(mode="json", exclude={"configuration_hash"}))
+    payload = config.model_dump(mode="json", exclude={"configuration_hash"})
+    stability_payload = payload.get("stability")
+    if isinstance(stability_payload, dict):
+        normalize_stability_controller_hash_payload(stability_payload)
+    return canonical_sha256(payload)
 
 
 def verify_rollout_execution_configuration_hash(

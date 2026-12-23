@@ -165,6 +165,8 @@ export type ContractVersion5 = "1.0.0";
 export type EntropyBonus = number;
 export type KlCoefficient = number;
 export type KlTarget = number | null;
+export type MaxHeldoutKl = number;
+export type MinHeldoutRewardLift = number;
 export type DisableTqdm = boolean;
 export type LoggingNanInfFilter = false | null;
 export type LoggingSteps = 1;
@@ -481,6 +483,8 @@ export interface StabilityController {
   entropy_bonus?: EntropyBonus;
   kl_coefficient: KlCoefficient;
   kl_target?: KlTarget;
+  max_heldout_kl?: MaxHeldoutKl;
+  min_heldout_reward_lift?: MinHeldoutRewardLift;
 }
 /**
  * Version- and field-exact adapter to the installed TRL/Transformers surface.

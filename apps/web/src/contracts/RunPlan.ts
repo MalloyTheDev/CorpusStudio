@@ -484,6 +484,8 @@ export type ContractVersion13 = "1.0.0";
 export type EntropyBonus = number;
 export type KlCoefficient = number;
 export type KlTarget = number | null;
+export type MaxHeldoutKl = number;
+export type MinHeldoutRewardLift = number;
 export type TrustRemoteCode6 = false;
 export type UseSafetensors5 = true;
 export type Seed6 = number;
@@ -1390,6 +1392,8 @@ export interface StabilityController {
   entropy_bonus?: EntropyBonus;
   kl_coefficient: KlCoefficient;
   kl_target?: KlTarget;
+  max_heldout_kl?: MaxHeldoutKl;
+  min_heldout_reward_lift?: MinHeldoutRewardLift;
 }
 export interface TrainingConfigSnapshot {
   [k: string]: unknown;

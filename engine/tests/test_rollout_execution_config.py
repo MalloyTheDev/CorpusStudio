@@ -8,6 +8,8 @@ the rollout+reward+GRPO worker + a workload-verified run + the promoting wheel a
 
 import pytest
 
+from corpus_studio.platform.execution_config import rollout_execution_configuration_hash_for
+
 from corpus_studio.platform.common import HashRef, Ref
 from corpus_studio.platform.contracts import (
     ExperienceSource,
@@ -16,7 +18,6 @@ from corpus_studio.platform.contracts import (
     RewardSourceRef,
     RolloutSpec,
     StabilityController,
-    _canonical_contract_sha256,
 )
 from corpus_studio.platform.enums import AdapterMethod, ExportFormat, QuantizationMode
 from corpus_studio.platform.runners import demo_training_plan
@@ -110,13 +111,13 @@ def _rollout_fields(**over) -> dict:
 
 def _rollout_config(**over) -> ResolvedRolloutExecutionConfiguration:
     cfg = ResolvedRolloutExecutionConfiguration(**_rollout_fields(**over))
-    body_hash = _canonical_contract_sha256(cfg.model_dump(mode="json", exclude={"configuration_hash"}))
+    body_hash = rollout_execution_configuration_hash_for(cfg)
     return cfg.model_copy(update={"configuration_hash": body_hash})
 
 
 def test_rollout_execution_config_round_trips_and_is_a_causal_lm_policy():
     cfg = _rollout_config()
-    expected = _canonical_contract_sha256(cfg.model_dump(mode="json", exclude={"configuration_hash"}))
+    expected = rollout_execution_configuration_hash_for(cfg)
     assert cfg.configuration_hash == expected
     # On-policy RL trains a CAUSAL_LM POLICY adapter (adapter_peft), never a SEQ_CLS score head.
     assert cfg.adapter_task_type == "CAUSAL_LM"
@@ -217,3 +218,10 @@ def test_non_served_reward_source_omits_the_served_model_fields():
 def test_grpo_policy_optimization_refuses_a_critic():
     with pytest.raises(ValueError, match="must not carry a critic"):
         PolicyOptimizationSpec(algorithm="grpo", use_critic=True)
+
+
+@pytest.mark.parametrize("bad_ceiling", [float("inf"), float("nan")])
+def test_stability_controller_refuses_non_finite_max_heldout_kl(bad_ceiling: float) -> None:
+    # An infinite ceiling would switch the held-out KL limit off; NaN is never a valid bound.
+    with pytest.raises(ValueError, match="max_heldout_kl"):
+        StabilityController(kl_coefficient=0.05, clip_range=0.2, max_heldout_kl=bad_ceiling)
