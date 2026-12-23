@@ -1,6 +1,7 @@
 import codecs
 import io
 import json
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,13 +14,126 @@ from typing import IO, Any
 # malformed line (stdlib: json.JSONDecodeError; orjson: orjson.JSONDecodeError,
 # which is itself a subclass of json.JSONDecodeError), so every caller's
 # (OSError, ValueError) handler keeps working unchanged either way.
+#
+# orjson returns an integer literal outside its exact range (below -2**63 or above 2**64 - 1) as a
+# rounded float, or rejects it when it overflows a double, while stdlib json returns the exact int.
+# When a line holds such a literal outside a string, the orjson path parses it with stdlib json, so
+# large integers such as ids keep their exact value.
+
 try:  # pragma: no cover - the chosen branch depends on the environment
     import orjson
 
-    def _loads(line: str) -> Any:
-        return orjson.loads(line)
-
+    _HAVE_ORJSON = True
 except ImportError:  # pragma: no cover - stdlib fallback path
+    _HAVE_ORJSON = False
+
+
+# The inclusive integer range orjson returns exactly; outside it orjson yields a float (or an error).
+_ORJSON_INT_MIN = -(2**63)
+_ORJSON_INT_MAX = 2**64 - 1
+# No integer literal shorter than this can fall outside that range.
+_MIN_WIDE_INT_DIGITS = 19
+# JSON numbers use ASCII digits only; ``str.isdigit`` also accepts other Unicode digits.
+_ASCII_DIGITS = frozenset("0123456789")
+# A run of that many ASCII digits is necessary for such a literal. Mapping every digit to "0" with
+# bytes.translate and searching for the run is done in C, so a line without one (nearly every line)
+# skips the pure-Python character scan below and keeps orjson's speed on the per-line hot path.
+_DIGITS_TO_ZERO = bytes.maketrans(b"123456789", b"000000000")
+_WIDE_DIGIT_RUN = b"0" * _MIN_WIDE_INT_DIGITS
+
+
+def _has_wide_digit_run(line: str) -> bool:
+    """Cheap necessary condition for :func:`_has_integer_beyond_orjson_range`."""
+    return _WIDE_DIGIT_RUN in line.encode("utf-8", "surrogatepass").translate(_DIGITS_TO_ZERO)
+
+
+def _reject_constant(name: str) -> Any:
+    """``json.loads`` callback for the bare ``NaN``, ``Infinity`` and ``-Infinity`` tokens."""
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def _check_finite(value: Any) -> None:
+    """Raise ``ValueError`` if ``value`` holds a non-finite float, such as one from ``1e400``.
+
+    Walked iteratively, so a deeply nested row cannot exhaust the recursion limit here.
+    """
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError("non-finite number is not valid JSON")
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+
+
+def _stdlib_loads(line: str) -> Any:
+    value = json.loads(line, parse_constant=_reject_constant)
+    _check_finite(value)
+    return value
+
+
+def _has_integer_beyond_orjson_range(line: str) -> bool:
+    """Whether ``line`` holds an integer literal outside orjson's exact range, outside any string."""
+    index = 0
+    length = len(line)
+    while index < length:
+        char = line[index]
+        if char == '"':
+            index += 1
+            while index < length and line[index] != '"':
+                index += 2 if line[index] == "\\" else 1
+            index += 1
+            continue
+        if char == "-" or char in _ASCII_DIGITS:
+            start = index
+            if char == "-":
+                index += 1
+                if index >= length or line[index] not in _ASCII_DIGITS:
+                    continue
+            digits_start = index
+            while index < length and line[index] in _ASCII_DIGITS:
+                index += 1
+            is_float = False
+            if index < length and line[index] == ".":
+                is_float = True
+                index += 1
+                while index < length and line[index] in _ASCII_DIGITS:
+                    index += 1
+            if index < length and line[index] in "eE":
+                is_float = True
+                index += 1
+                if index < length and line[index] in "+-":
+                    index += 1
+                while index < length and line[index] in _ASCII_DIGITS:
+                    index += 1
+            if not is_float and index - digits_start >= _MIN_WIDE_INT_DIGITS:
+                number = int(line[start:index])
+                if number < _ORJSON_INT_MIN or number > _ORJSON_INT_MAX:
+                    return True
+            continue
+        index += 1
+    return False
+
+
+def _orjson_loads(line: str) -> Any:
+    # A line holding an integer literal outside orjson's exact range is parsed by stdlib json, which
+    # returns the exact int where orjson would round it to a float or reject it as overflowing a
+    # double. The stdlib parse here also rejects NaN, Infinity and overflowing float literals, as
+    # orjson does, so such a line is still rejected.
+    if _has_wide_digit_run(line) and _has_integer_beyond_orjson_range(line):
+        return _stdlib_loads(line)
+    return orjson.loads(line)
+
+
+if _HAVE_ORJSON:
+
+    def _loads(line: str) -> Any:
+        return _orjson_loads(line)
+
+else:  # pragma: no cover - stdlib fallback path
 
     def _loads(line: str) -> Any:
         return json.loads(line)
