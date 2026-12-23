@@ -262,8 +262,13 @@ per-item error isolation, and off-thread document opens.
   answer). New platform plans render and tokenize the complete hash-pinned JSONL with the exact pinned
   tokenizer/template; over-length rows fail closed unless `allow_truncation` is explicit in the seal.
   At execution the adapter SFT and full-parameter SFT workers enforce this before any weights load
-  (#861); the DPO and reward workers refuse over-length pairs only inside the training primitive, after
-  the model loads, and the on-policy RL worker checks prompt length lazily per sample.
+  (#861). The DPO, reward and on-policy RL workers do the same before the kernel probe or any model
+  load (#937): DPO and reward measure every train and held-out pair against
+  `min(sequence.max_sequence_len, data.max_length)` and the sealed `data.max_prompt_length`, and
+  on-policy RL measures every train and held-out prompt against `experience.max_prompt_length`. An
+  over-length refusal under the default refuse policy is `UNSUPPORTED_CONFIGURATION` at the preflight
+  stage reached, and the coverage is recorded as a `truncation_analysis` payload bound to the execution
+  hash.
   The standalone report retains a documented heuristic when the tokenizer extra is absent.
 - **Resolved checkpoint/output policy**: by default a first-party plan seals checkpointing off
   (`save_strategy="no"`, null cadence/retention) and each run writes beneath
