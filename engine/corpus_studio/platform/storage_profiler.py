@@ -162,8 +162,13 @@ def assess_role(
     path: str,
     device: StorageDevice | None,
     inside_source_repo: bool,
+    path_cloud_synced: bool = False,
 ) -> StorageRoleAssessment:
     """The PURE per-role suitability verdict for a candidate ``path`` on a characterized ``device``.
+
+    ``path_cloud_synced`` says the candidate path itself (or its resolved target) sits in a cloud-sync
+    folder. A sync folder is almost never its own mount point, so ``device.cloud_synced`` alone (taken
+    from the mount point) would miss it.
 
     A single ``unsuitable`` reason (data-loss or thrash-to-a-halt risk) makes the whole verdict
     ``unsuitable``; otherwise any ``marginal`` reason (works but degraded) wins over ``suitable``. When
@@ -183,7 +188,9 @@ def assess_role(
     marginal: list[str] = []
 
     # Cloud-sync folder: a sync client re-uploads every write. Fatal for anything that writes a lot.
-    if device.cloud_synced and (role in _HIGH_WRITE_ROLES or role == StorageRole.artifacts):
+    if (device.cloud_synced or path_cloud_synced) and (
+        role in _HIGH_WRITE_ROLES or role == StorageRole.artifacts
+    ):
         unsuitable.append(
             "inside a cloud-sync folder - a sync client will re-upload every write and thrash the disk"
         )
@@ -484,11 +491,11 @@ def detect_storage_devices() -> list[StorageDevice]:
 
 def find_device_for_path(path: str, devices: list[StorageDevice]) -> StorageDevice | None:
     """The device whose mount point is the longest prefix of ``path`` — i.e. the volume that path
-    actually lives on. None when nothing matches (an undetected or unmounted path)."""
-    try:
-        target = os.path.abspath(path)
-    except (OSError, ValueError):
-        target = path
+    actually lives on. None when nothing matches (an undetected or unmounted path).
+
+    Symlinks in ``path`` are resolved first, so a link that points onto another volume is matched to
+    the volume its writes really land on, not to the volume the link itself sits on."""
+    target = _resolved_path(path)
     best: StorageDevice | None = None
     best_len = -1
     for device in devices:
@@ -502,19 +509,39 @@ def find_device_for_path(path: str, devices: list[StorageDevice]) -> StorageDevi
     return best
 
 
+def _resolved_path(path: str) -> str:
+    """``path`` made absolute with symlinks resolved; falls back to the plain absolute path (or the
+    input) when resolution fails, so a lookup never crashes on an odd path."""
+    try:
+        return os.path.realpath(path)
+    except (OSError, ValueError):
+        try:
+            return os.path.abspath(path)
+        except (OSError, ValueError):
+            return path
+
+
+def _assess_path(path: str, role: StorageRole, devices: list[StorageDevice]) -> StorageRoleAssessment:
+    """Shared by :func:`assess_path_for_role` and :func:`build_storage_profile`: look the device up
+    from the resolved path and flag a cloud-sync folder on either the given or the resolved path.
+    The assessment reports ``path`` as the caller gave it."""
+    real = _resolved_path(path)
+    return assess_role(
+        role=role,
+        path=path,
+        device=find_device_for_path(real, devices),
+        inside_source_repo=is_inside_source_repo(path),
+        path_cloud_synced=is_cloud_synced_path(path) or is_cloud_synced_path(real),
+    )
+
+
 def assess_path_for_role(
     path: str, role: StorageRole, devices: list[StorageDevice] | None = None
 ) -> StorageRoleAssessment:
     """Resolve the device for ``path`` and return the per-role suitability verdict. Detects the host
     storage when ``devices`` is not supplied (inject it in tests to stay off the real host)."""
     device_list = detect_storage_devices() if devices is None else devices
-    device = find_device_for_path(path, device_list)
-    return assess_role(
-        role=role,
-        path=path,
-        device=device,
-        inside_source_repo=is_inside_source_repo(path),
-    )
+    return _assess_path(path, role, device_list)
 
 
 def build_storage_profile(
@@ -525,15 +552,7 @@ def build_storage_profile(
     devices = detect_storage_devices()
     assessments: list[StorageRoleAssessment] = []
     for role, path in (role_paths or {}).items():
-        device = find_device_for_path(path, devices)
-        assessments.append(
-            assess_role(
-                role=role,
-                path=path,
-                device=device,
-                inside_source_repo=is_inside_source_repo(path),
-            )
-        )
+        assessments.append(_assess_path(path, role, devices))
     notes: list[str] = []
     if not devices:
         notes.append("no storage devices could be characterized on this host")
