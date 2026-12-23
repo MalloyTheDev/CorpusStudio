@@ -87,6 +87,45 @@ def single_writer_lock(project_dir: Path | str) -> Iterator[None]:
         handle.close()
 
 
+def targets_examples_dataset(path: Path | str) -> bool:
+    """True when writing ``path`` could change a project's ``examples.jsonl`` (#873).
+
+    Commands that write an arbitrary output (staging files, deliverables) must refuse
+    such a target: only the sanctioned single-writer commands may change
+    ``examples.jsonl``, under :func:`single_writer_lock`, with validation and undo.
+
+    The check covers every spelling and link that reaches the dataset:
+
+    * the output's own name casefolds to ``examples.jsonl`` (so ``Examples.jsonl``
+      cannot slip past on a case-insensitive filesystem);
+    * ``path.resolve()`` follows symlinks, and the resolved name casefolds to
+      ``examples.jsonl`` (a symlink with another name, dangling or not);
+    * an existing output is ``os.path.samefile`` with the ``examples.jsonl`` beside
+      it in its resolved directory, which catches a hard link under another name
+      and a case-insensitive match.
+
+    A hard link kept in some other directory cannot be tied back to its project by
+    name; writers of arbitrary outputs must therefore replace their output with
+    ``os.replace`` (never write through it) so such an alias is swapped out without
+    touching the dataset inode.
+    """
+
+    candidate = Path(path)
+    if candidate.name.casefold() == EXAMPLES_FILENAME:
+        return True
+    try:
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError):
+        return False
+    if resolved.name.casefold() == EXAMPLES_FILENAME:
+        return True
+    sibling = resolved.parent / EXAMPLES_FILENAME
+    try:
+        return resolved.exists() and sibling.exists() and os.path.samefile(resolved, sibling)
+    except OSError:
+        return False
+
+
 class ExamplesDecodeError(ValueError):
     """``examples.jsonl`` has a line that is not UTF-8. Rewriters must not continue."""
 
