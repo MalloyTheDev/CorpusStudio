@@ -55,7 +55,7 @@ model-tokenizer = [
 # reporting a pass for checks that did not run. `pip install corpus-studio-engine[images]`.
 # See corpus_studio/quality/images.py.
 images = [
-    "pillow>=10.0"
+    "pillow>=13.0.0"
 ]
 # Optional Parquet import/export. Parquet is a large columnar dependency (pyarrow),
 # so the engine stays dependency-light by default and Parquet paths fail fast with an
