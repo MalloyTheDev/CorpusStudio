@@ -52,6 +52,16 @@ READINESS_FLASH_V1_RECIPE_ID = "backend-corpus-studio-readiness-flash-v1"
 READINESS_LIGER_V1_RECIPE_ID = "backend-corpus-studio-readiness-liger-v1"
 READINESS_FLASH_LIGER_V1_RECIPE_ID = "backend-corpus-studio-readiness-flash-liger-v1"
 READINESS_FLASH_LIGER_PAGED_V1_RECIPE_ID = "backend-corpus-studio-readiness-flash-liger-paged-v1"
+# Successor of the VERIFIED product recipe with security-fixed pins. The id deliberately avoids
+# the word "verified": the recipe is unverified (not yet trained on a GPU).
+CORPUS_STUDIO_V2_RECIPE_ID = "backend-corpus-studio-v2"
+# PyTorch publishes no torch 2.13.0 wheel on its cu128 index (it stops at 2.11.0). torch 2.13.0 is
+# published as +cu126, +cu129 and +cu130; the cu126 wheel carries no sm_120 code, so it cannot run on
+# the Blackwell (compute capability 12.0) GPUs this recipe targets. cu129 is the CUDA 12 build that
+# does carry sm_120. Host detection still reports the "cu128" accelerator tag for this host, so the
+# new recipe maps that tag to the cu129 index. Only this recipe does so; the tag selection itself
+# and every existing recipe's index mapping are unchanged.
+PYTORCH_CU129_INDEX_URL = "https://download.pytorch.org/whl/cu129"
 
 # The exact reviewed per-lineage source floor is NOT baked into a recipe or a module constant: it is a
 # changing per-amendment value supplied at plan time (env-plan --required-git-ancestor) and sealed into
@@ -249,6 +259,55 @@ def builtin_recipes() -> list[EnvironmentRecipe]:
                 "provenance. Unlike the readiness recipes it carries NO reviewed git floor, reserved "
                 "identity, amendment, or matrix cell (that is SEALED_RESEARCH); it resolves floor-free "
                 "and relies on the standard capability probes, not a sealed workload-verified tuple.",
+            ],
+        ),
+        EnvironmentRecipe(
+            recipe_id=CORPUS_STUDIO_V2_RECIPE_ID,
+            display_name="Backend: CorpusStudio v2 (pinned worker, security-fixed pins, unverified)",
+            layer=DependencyLayer.backend_worker,
+            description="Pinned CorpusStudio worker environment that succeeds "
+            "backend-corpus-studio-verified with security-fixed dependency pins and without orjson. "
+            "Unverified: not yet trained on a GPU.",
+            target="corpus_studio",
+            python_requires=">=3.12",
+            default_index_url=PYPI_INDEX_URL,
+            dependency_requirements=[
+                DependencyRequirement(name="pydantic", specifier="==2.13.4", reason="worker contracts"),
+                DependencyRequirement(name="typer", specifier="==0.26.8", reason="worker CLI"),
+                DependencyRequirement(name="torch", specifier="==2.13.0+cu129"),
+                DependencyRequirement(name="transformers", specifier="==5.25.0"),
+                DependencyRequirement(name="peft", specifier="==0.19.1"),
+                DependencyRequirement(name="trl", specifier="==1.8.0"),
+                DependencyRequirement(name="accelerate", specifier="==1.14.0"),
+                DependencyRequirement(name="datasets", specifier="==5.1.0"),
+                DependencyRequirement(name="bitsandbytes", specifier="==0.49.2"),
+                DependencyRequirement(name="safetensors", specifier="==0.8.0"),
+                DependencyRequirement(name="tokenizers", specifier="==0.23.3"),
+            ],
+            # The "cu128" key is the tag host detection reports for Blackwell; it maps to the cu129
+            # index here because no torch 2.13.0+cu128 wheel exists (see PYTORCH_CU129_INDEX_URL).
+            cuda_index_urls={"cu128": PYTORCH_CU129_INDEX_URL},
+            requires_cuda=True,
+            min_compute_capability="12.0",
+            supported_os=[OperatingSystem.linux],
+            capability_probes=[
+                "gpu_responsive",
+                "cuda_available",
+                "bf16_matmul",
+                "bnb_4bit_load",
+                "trainer_contract",
+            ],
+            assurance_tier=AssuranceTier.verified,
+            requires_worker_wheel=True,
+            bootstrap_pip_version="26.1.2",
+            verification=RecipeVerification.declared,
+            notes=[
+                "Unverified: not yet trained on a GPU. Plan-only; env-create does not provision it.",
+                "Installs torch 2.13.0+cu129 from the PyTorch cu129 index, which needs NVIDIA Linux "
+                "driver 575.51.03 or newer (CUDA 12.9 release notes, Table 3).",
+                "No orjson: the worker's JSONL importer falls back to the standard-library json module.",
+                "assurance_tier 'verified' is the governance tier for a pinned, hash-verified worker "
+                "wheel with no reviewed git floor; it is not a claim that this recipe was verified.",
             ],
         ),
         EnvironmentRecipe(

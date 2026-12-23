@@ -1036,3 +1036,147 @@ def test_recipe_install_drift_digest_ignores_the_governance_tier():
     verified = EnvironmentRecipe(assurance_tier=AssuranceTier.verified, **common)
     sealed = EnvironmentRecipe(assurance_tier=AssuranceTier.sealed_research, **common)
     assert recipe_digest(verified) == recipe_digest(sealed)
+
+_V2_RECIPE_DIGEST = "9ebf3ab6d7e2f7525ae6f24ca4e85cee6bb25437a860214ee8cee7d70c5b72e3"
+
+
+# ---- backend-corpus-studio-v2: security-fixed pins, unverified ---------------
+
+# Recipe digests of the six locked specs (the VERIFIED recipe and the five sealed readiness
+# recipes) as they are on main before backend-corpus-studio-v2 was added.
+_LOCKED_RECIPE_DIGESTS = {
+    "backend-corpus-studio-verified": (
+        "36c39ef8eb88e1085434245598f37baea537224330c6eaae962319e9302373aa"
+    ),
+    "backend-corpus-studio-readiness-v2": (
+        "4c0cb365b596cfe2b1371afd5f95130a40e41c7e5b27df833b0c914bd492289c"
+    ),
+    "backend-corpus-studio-readiness-flash-v1": (
+        "52016adedd5011328efb05e089d54c8edd5c9308e0a38409897cd0f554240fb7"
+    ),
+    "backend-corpus-studio-readiness-liger-v1": (
+        "c982e1f58e8d298c0228398d29d398ebf492fc3a27a9d952c0c5e6e08eba4e6a"
+    ),
+    "backend-corpus-studio-readiness-flash-liger-v1": (
+        "a2ded7cb936857869a29d21637e551a7c384ccd9143c90284e8d557e266b2c76"
+    ),
+    "backend-corpus-studio-readiness-flash-liger-paged-v1": (
+        "ccec25e8ecd945240c2610b934bc478295f0342c2be6606826e8c170dde1d980"
+    ),
+}
+
+
+def test_locked_recipe_digests_are_unchanged_by_the_v2_recipe():
+    for recipe_id, digest in _LOCKED_RECIPE_DIGESTS.items():
+        recipe = get_recipe(recipe_id)
+        assert recipe is not None, recipe_id
+        assert recipe_digest(recipe) == digest, recipe_id
+    locked = {r.recipe_id for r in builtin_recipes() if r.requires_worker_wheel}
+    assert locked == set(_LOCKED_RECIPE_DIGESTS) | {"backend-corpus-studio-v2"}
+
+
+def test_v2_recipe_pins_are_exact_security_fixed_and_have_no_orjson():
+    from corpus_studio.platform.environments import CORPUS_STUDIO_V2_RECIPE_ID
+
+    recipe = get_recipe(CORPUS_STUDIO_V2_RECIPE_ID)
+    assert recipe is not None
+    pins = {d.name: d.specifier for d in recipe.dependency_requirements}
+    assert pins == {
+        "pydantic": "==2.13.4",
+        "typer": "==0.26.8",
+        "torch": "==2.13.0+cu129",
+        "transformers": "==5.25.0",
+        "peft": "==0.19.1",
+        "trl": "==1.8.0",
+        "accelerate": "==1.14.0",
+        "datasets": "==5.1.0",
+        "bitsandbytes": "==0.49.2",
+        "safetensors": "==0.8.0",
+        "tokenizers": "==0.23.3",
+    }
+    assert "orjson" not in pins
+    assert all(spec is not None and spec.startswith("==") for spec in pins.values())
+    assert "verified" not in recipe.recipe_id
+    assert recipe.verification == RecipeVerification.declared
+    assert any("Unverified: not yet trained on a GPU" in note for note in recipe.notes)
+    assert recipe.required_execution_probe is None
+
+
+def test_v2_recipe_digest_is_pinned():
+    from corpus_studio.platform.environments import CORPUS_STUDIO_V2_RECIPE_ID
+
+    recipe = get_recipe(CORPUS_STUDIO_V2_RECIPE_ID)
+    assert recipe is not None
+    assert recipe_digest(recipe) == _V2_RECIPE_DIGEST
+
+
+def test_v2_recipe_maps_the_cu128_host_tag_to_the_cu129_index():
+    from corpus_studio.platform.environments import (
+        CORPUS_STUDIO_V2_RECIPE_ID,
+        PYTORCH_CU129_INDEX_URL,
+    )
+
+    recipe = get_recipe(CORPUS_STUDIO_V2_RECIPE_ID)
+    assert recipe is not None
+    assert PYTORCH_CU129_INDEX_URL == "https://download.pytorch.org/whl/cu129"
+    assert recipe.cuda_index_urls == {"cu128": PYTORCH_CU129_INDEX_URL}
+    # A Blackwell host is detected as cu128; the plan installs torch from the cu129 index.
+    tag = select_accelerator_tag("13.2", 12, True)
+    assert tag == "cu128"
+    resolution = resolve_dependencies(
+        recipe, os_value=OperatingSystem.linux, accelerator_tag=tag, python_version="3.12"
+    )
+    assert resolution.resolvable is True
+    assert resolution.required_git_ancestor is None
+    torch_steps = [
+        step for step in resolution.install_steps if "torch==2.13.0+cu129" in step.argv
+    ]
+    assert len(torch_steps) == 1
+    argv = torch_steps[0].argv
+    assert argv[argv.index("--index-url") + 1] == PYTORCH_CU129_INDEX_URL
+    assert not any("orjson" in token for step in resolution.install_steps for token in step.argv)
+
+
+def test_accelerator_selection_and_existing_recipe_indexes_are_unchanged():
+    # Host tag selection is unchanged for every input combination the selector distinguishes.
+    assert select_accelerator_tag(None, None, False) == "cpu"
+    assert select_accelerator_tag("12.8", 12, True) == "cu128"
+    assert select_accelerator_tag("13.2", 12, True) == "cu128"
+    assert select_accelerator_tag(None, 12, True) == "cu128"
+    assert select_accelerator_tag("12.6", 8, True) == "cu126"
+    assert select_accelerator_tag("12.4", 8, True) == "cu126"
+    assert select_accelerator_tag("12.1", 8, True) == "cu121"
+    assert select_accelerator_tag("11.8", 7, True) == "cu118"
+    assert select_accelerator_tag(None, 8, True) == "cu121"
+    assert select_accelerator_tag(None, 7, True) == "cu118"
+    assert select_accelerator_tag(None, None, True) == "cu121"
+    assert PYTORCH_INDEX_URLS["cu128"] == "https://download.pytorch.org/whl/cu128"
+
+    # Every pre-existing torch recipe keeps its own cu128 index; only v2 maps cu128 to cu129.
+    for recipe in builtin_recipes():
+        if recipe.recipe_id == "backend-corpus-studio-v2":
+            continue
+        for tag, url in recipe.cuda_index_urls.items():
+            assert url == PYTORCH_INDEX_URLS[tag], (recipe.recipe_id, tag)
+    for recipe_id in _LOCKED_RECIPE_DIGESTS:
+        recipe = get_recipe(recipe_id)
+        assert recipe is not None
+        assert recipe.cuda_index_urls == {"cu128": "https://download.pytorch.org/whl/cu128"}
+        resolution = resolve_dependencies(
+            recipe,
+            os_value=OperatingSystem.linux,
+            accelerator_tag="cu128",
+            python_version="3.12",
+            required_git_ancestor=(
+                _V7_EXACT_FLOOR
+                if recipe.assurance_tier == AssuranceTier.sealed_research
+                else None
+            ),
+        )
+        assert resolution.resolvable is True, (recipe_id, resolution.blocking_reasons)
+        torch_steps = [
+            step for step in resolution.install_steps if "torch==2.11.0+cu128" in step.argv
+        ]
+        assert len(torch_steps) == 1, recipe_id
+        argv = torch_steps[0].argv
+        assert argv[argv.index("--index-url") + 1] == "https://download.pytorch.org/whl/cu128"
