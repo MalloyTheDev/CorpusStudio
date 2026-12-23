@@ -106,3 +106,57 @@ jobs:
           done
           echo "::error::pip-audit could not reach PyPI after 3 attempts."
           exit 1
+
+  packaged-deps:
+    name: Packaged dependency audit (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Do NOT leave the job token in .git/config: this job checks out
+          # and RUNS repository code, including from an unreviewed branch.
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Build the engine wheel and install it like a user would
+        # The python-deps job audits an EDITABLE install of the engine with its dev extras, which is
+        # the CI environment, not what someone who installs the built distribution receives. This job
+        # builds the wheel, installs it (non-editable, runtime dependencies only) into a fresh virtual
+        # environment, and audits that environment. constraints.txt is applied so pydantic resolves
+        # to the same version the other jobs use; orjson is not pinned there, so it resolves to the
+        # newest release, as it does for a user install. pip and setuptools are upgraded in that
+        # environment so the virtual environment's seeded build tools are not reported as our surface.
+        #
+        # orjson stays a required runtime dependency, so while the orjson advisories tracked in #1001
+        # are open this job is expected to be red, with no ignore. That is the intended signal.
+        run: |
+          python -m pip install --upgrade pip setuptools "pip-audit==2.10.1" build
+          python -m build --wheel --outdir "$RUNNER_TEMP/dist" engine
+          python -m venv "$RUNNER_TEMP/pkg-audit"
+          "$RUNNER_TEMP/pkg-audit/bin/python" -m pip install --upgrade pip setuptools
+          "$RUNNER_TEMP/pkg-audit/bin/python" -m pip install "$RUNNER_TEMP"/dist/corpus_studio_engine-*.whl -c engine/constraints.txt
+          "$RUNNER_TEMP/pkg-audit/bin/python" -m pip list
+      - name: Audit the packaged runtime dependencies for known vulnerabilities
+        # Same transient-error handling as the python-deps job: retry ONLY a PyPI ServiceError, so a
+        # real finding fails on the first attempt. The engine itself is not published on PyPI, so
+        # pip-audit reports it as skipped; --strict is deliberately not used, because that skip would
+        # otherwise keep the job red after the orjson advisories are fixed.
+        run: |
+          set -o pipefail
+          site="$("$RUNNER_TEMP/pkg-audit/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+          for attempt in 1 2 3; do
+            if pip-audit --desc --path "$site" 2>&1 | tee audit.log; then
+              exit 0
+            fi
+            if ! grep -q "ServiceError" audit.log; then
+              echo "::error::pip-audit reported findings; not a transient service error."
+              exit 1
+            fi
+            if [ "${attempt}" -lt 3 ]; then
+              echo "::warning::PyPI service error on attempt ${attempt}/3; retrying."
+              sleep $((attempt * 15))
+            fi
+          done
+          echo "::error::pip-audit could not reach PyPI after 3 attempts."
+          exit 1
