@@ -79,10 +79,8 @@ class OpenAICompatibleBackend:
             # (recorded as a caveat in the eval report, not claimed as a guarantee).
             body["seed"] = request.seed
         payload = self._request_json("POST", "/chat/completions", body)
-        choice = (payload.get("choices") or [{}])[0]
-        text = choice.get("message", {}).get("content") or choice.get("text") or ""
         return BackendGenerateResponse(
-            text=str(text),
+            text=_openai_choice_text(payload),
             model_name=self.config.model_name,
             raw=payload,
         )
@@ -117,6 +115,30 @@ class OpenAICompatibleBackend:
                 return read_bounded_json(response)
 
         return call_with_retry(_do, retry_policy or self._retry_policy, sleep=self._sleep)
+
+
+def _openai_choice_text(payload: dict[str, Any]) -> str:
+    """Return the first choice's text, or raise ValueError on an unexpected shape."""
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise ValueError("openai-compatible response is missing a choices list")
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        raise ValueError("openai-compatible choice is not an object")
+    if "message" in choice:
+        message = choice.get("message")
+        if not isinstance(message, dict):
+            raise ValueError("openai-compatible message is not an object")
+        text = message.get("content")
+        if text is None:
+            text = choice.get("text")
+    else:
+        text = choice.get("text")
+    if text is None:
+        return ""
+    if not isinstance(text, str):
+        raise ValueError("openai-compatible content is not text")
+    return text
 
 
 def _join_url(base_url: str, path: str) -> str:

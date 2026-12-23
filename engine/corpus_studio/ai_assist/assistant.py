@@ -191,7 +191,7 @@ def _extract_suggested_jsonl(model_output: str) -> tuple[str, list[str]]:
     stripped = _strip_code_fence(model_output.strip())
     try:
         payload = json.loads(stripped)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return "", ["No machine-readable JSON suggestion was found; review raw output only."]
 
     if isinstance(payload, dict):
@@ -245,7 +245,7 @@ def _validate_suggested_jsonl(suggested_jsonl: str, schema_id: str) -> list[str]
 
         try:
             row = json.loads(line)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, RecursionError) as exc:
             errors.append(f"row {row_number}: Invalid JSON: {exc}")
             continue
 
@@ -357,7 +357,7 @@ def _parse_suggested_rows(suggested_jsonl: str) -> list[dict[str, Any]]:
 
         try:
             payload = json.loads(line)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             continue
 
         if isinstance(payload, dict):

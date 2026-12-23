@@ -136,7 +136,10 @@ The CLI validates the dataset first, extracts instruction/chat prompts, calls
 the selected local backend, scores model output, and writes the serializable
 evaluation report with a `metric` field, a `run_settings` object, plus derived
 `tag_summary`, `failure_reason_summary`, and `score_band_summary` arrays. This
-command requires the chosen local backend to already be running.
+command requires the chosen local backend to already be running. A malformed
+backend body, a deeply nested JSON reply, or a per-row runtime failure is
+recorded as that row's `backend_error` (with the exception type) and does not
+abort the rest of the run.
 
 Add **`--progress`** to stream progress (`[k/N] evaluated`) to **stderr** during a long
 run — the report JSON on stdout is unchanged, so `--output-path` and piping still work.
