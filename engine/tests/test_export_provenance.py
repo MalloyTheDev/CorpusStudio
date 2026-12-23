@@ -128,3 +128,39 @@ def test_project_allowlist_file_next_to_input_is_honored(tmp_path: Path):
     payload = json.loads(result.output)
     assert payload["provenance_status"] == "pass"
     assert out.exists()
+
+
+@pytest.mark.parametrize("teacher", ["claude-opus-4-8", "anthropic", "openai_compatible/claude-3-opus"])
+def test_allow_teacher_refuses_frontier_names_before_writing(tmp_path: Path, teacher: str):
+    src = tmp_path / "rows.jsonl"
+    _write(src, [_instruction("A.", teacher="claude-opus-4-8")])
+    out = tmp_path / "export.jsonl"
+
+    result = runner.invoke(
+        app,
+        [
+            "export", str(src), str(out), "instruction",
+            "--check-provenance", "--allow-teacher", teacher,
+        ],
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "Refusing to allow-list" in result.output
+    assert not out.exists()
+
+
+def test_allowlist_file_cannot_clear_a_frontier_teacher(tmp_path: Path):
+    # An old allowlist file that still lists Claude is ignored for that key: the export blocks.
+    (tmp_path / "provenance_allowlist.json").write_text(
+        json.dumps({"claude-opus-4-8": "old approval"}), encoding="utf-8"
+    )
+    src = tmp_path / "rows.jsonl"
+    _write(src, [_instruction("A.", teacher="claude-opus-4-8")])
+    out = tmp_path / "export.jsonl"
+
+    result = runner.invoke(
+        app, ["export", str(src), str(out), "instruction", "--check-provenance"]
+    )
+
+    assert result.exit_code == 2, result.output
+    assert not out.exists()

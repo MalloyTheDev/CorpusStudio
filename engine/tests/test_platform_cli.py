@@ -1217,3 +1217,127 @@ def test_platform_plan_refuses_custom_code_flags_on_a_standard_arch(monkeypatch,
     )
     assert result.exit_code == 2, result.output
     assert "custom_decoder" in result.output
+
+
+# ---- provenance preflight: Claude, OpenAI and Google output never trains -------------------------
+
+
+def _tagged_dataset(tmp_path, teachers):
+    dataset = tmp_path / "tagged.jsonl"
+    rows = []
+    for index, teacher in enumerate(teachers):
+        row = {"instruction": f"Say hello {index}.", "output": "Hello."}
+        if teacher is not None:
+            row["meta"] = {"teacher": teacher}
+        rows.append(json.dumps(row))
+    dataset.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return dataset
+
+
+def _plan_args_for(dataset) -> list[str]:
+    return [
+        "platform-plan",
+        "--base-model",
+        "m",
+        "--model-revision",
+        _MODEL_REVISION,
+        "--dataset",
+        str(dataset),
+    ]
+
+
+def test_platform_plan_refuses_to_seal_a_claude_tagged_row(monkeypatch, tmp_path):
+    _ready_host(monkeypatch)
+    dataset = _tagged_dataset(tmp_path, ["claude-opus-4-8", "ollama/llama3", None])
+    out = tmp_path / "out"
+    result = runner.invoke(app, [*_plan_args_for(dataset), "--out", str(out), "--json"])
+    assert result.exit_code == 1, result.output
+    assert "Refusing to seal the plan: 1 training row(s)" in result.output
+    assert "'claude-opus-4-8' (1 row(s))" in result.output
+    assert "run_plan" not in result.stdout
+    assert not out.exists() or not list(out.rglob("RunPlan.json"))
+
+
+def test_platform_plan_refusal_names_the_first_few_teachers(monkeypatch, tmp_path):
+    _ready_host(monkeypatch)
+    dataset = _tagged_dataset(
+        tmp_path,
+        ["gpt-4o", "gpt-4o", "us.anthropic.claude-sonnet-4", "gemini-2.5-pro", "o3-mini"],
+    )
+    result = runner.invoke(app, [*_plan_args_for(dataset), "--json"])
+    assert result.exit_code == 1, result.output
+    assert "5 training row(s)" in result.output
+    assert "'gpt-4o' (2 row(s))" in result.output
+    # Only the first three teachers (most rows first, then by name) are listed.
+    assert "'gemini-2.5-pro' (1 row(s))" in result.output
+    assert "'o3-mini' (1 row(s))" in result.output
+    assert "us.anthropic.claude-sonnet-4" not in result.output
+
+
+def test_platform_plan_allowlist_file_cannot_clear_a_frontier_teacher(monkeypatch, tmp_path):
+    _ready_host(monkeypatch)
+    dataset = _tagged_dataset(tmp_path, ["claude-opus-4-8"])
+    (tmp_path / "provenance_allowlist.json").write_text(
+        json.dumps({"claude-opus-4-8": "old approval", "anthropic": "old"}), encoding="utf-8"
+    )
+    result = runner.invoke(app, [*_plan_args_for(dataset), "--json"])
+    assert result.exit_code == 1, result.output
+
+
+def test_platform_plan_warns_but_seals_with_untagged_rows(monkeypatch, tmp_path):
+    _ready_host(monkeypatch)
+    result = runner.invoke(app, [*_platform_plan_args(tmp_path), "--json"])
+    assert result.exit_code == 0, result.output
+    assert "provenance warning: 1 training row(s) have no teacher tag" in result.output
+    assert len(json.loads(result.stdout)["run_plan"]["plan_hash"]) == 64
+
+
+def test_platform_plan_seals_clean_tagged_rows_without_a_warning(monkeypatch, tmp_path):
+    _ready_host(monkeypatch)
+    dataset = _tagged_dataset(tmp_path, ["ollama/llama3", "openai_compatible/qwen2.5-7b"])
+    result = runner.invoke(app, [*_plan_args_for(dataset), "--json"])
+    assert result.exit_code == 0, result.output
+    assert "provenance warning" not in result.output
+
+
+def test_platform_plan_refuses_a_frontier_tagged_pretraining_shard(monkeypatch, tmp_path):
+    _ready_host(monkeypatch)
+    shard = tmp_path / "corpus" / "s0.jsonl"
+    shard.parent.mkdir()
+    shard.write_text(
+        json.dumps({"text": "Some corpus text.", "meta": {"teacher": "models/gemini-2.5"}}) + "\n",
+        encoding="utf-8",
+    )
+    args = _pretraining_cli_args(tmp_path)
+    _reseal_shard_digest(tmp_path / "corpus.json", shard)
+    result = runner.invoke(app, [*args, "--json"])
+    assert result.exit_code == 1, result.output
+    assert "1 corpus row(s)" in result.output
+    assert "'models/gemini-2.5'" in result.output
+
+
+def _reseal_shard_digest(manifest_path, shard_path):
+    import hashlib
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["shards"][0]["content_sha256"] = hashlib.sha256(shard_path.read_bytes()).hexdigest()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def test_platform_plan_refuses_a_shard_whose_bytes_differ_from_its_sealed_digest(
+    monkeypatch, tmp_path
+):
+    _ready_host(monkeypatch)
+    shard = tmp_path / "corpus" / "s0.jsonl"
+    shard.parent.mkdir()
+    shard.write_text(json.dumps({"text": "Some corpus text."}) + "\n", encoding="utf-8")
+    result = runner.invoke(app, [*_pretraining_cli_args(tmp_path), "--json"])
+    assert result.exit_code == 2, result.output
+    assert "provenance preflight failed" in result.output
+
+
+def test_platform_plan_warns_when_a_pretraining_shard_is_missing(monkeypatch, tmp_path):
+    _ready_host(monkeypatch)
+    result = runner.invoke(app, [*_pretraining_cli_args(tmp_path), "--json"])
+    assert result.exit_code == 0, result.output
+    assert "1 corpus shard(s) were not found at plan time" in result.output

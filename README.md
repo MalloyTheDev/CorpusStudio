@@ -92,7 +92,7 @@ installed external trainer:
 
 **Govern & gate**
 - role-based provider policy enforced **in the engine** (not just the UI):
-  OpenAI/Anthropic are evaluator-only by default; local models (Ollama, local
+  OpenAI, Anthropic and Google are evaluator-only with no override, and their output is kept out of training; local models (Ollama, local
   OpenAI-compatible servers) may generate trainable rows only when explicitly
   approved; OpenRouter is route-aware. Surfaced in a Settings panel. See
   [`docs/PROVIDER_POLICY.md`](docs/PROVIDER_POLICY.md)

@@ -151,6 +151,20 @@ is ever called, so an evaluator-only provider is blocked from a generating actio
 before any generation or gating can occur. The gate step cannot bypass provider
 policy.
 
+## Evaluator output and teacher tags
+
+Evaluator actions (`review`, `suggest-tags`, `judge-preference-strength`) return
+review notes, tags or a preference judgment only. They return **no replacement
+rows**: `suggested_jsonl` is empty for these actions, so evaluator output (which
+may come from an evaluator-only provider such as Claude, OpenAI or Google) has no
+path into the dataset through AI Assist.
+
+Rows suggested by a trainable action (`rewrite-output`, `draft-example`) carry
+`meta.teacher` set to the `provider/model` that produced them. The provenance gate,
+`export --check-provenance` and `platform-plan` read that tag, so a suggestion keeps
+its declared origin after it is accepted. See
+[`PROVIDER_POLICY.md`](PROVIDER_POLICY.md#training-data-provenance).
+
 ## Implementation Notes
 
 AI Assist should be implemented as a review queue, not as direct mutation of

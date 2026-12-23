@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from enum import Enum
+import re
 from typing import Any
+import unicodedata
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, computed_field
@@ -53,11 +55,11 @@ class ProviderPolicy(BaseModel):
     safety_notes: str = ""
     default_policy_source: str = "builtin"
     user_approved_generation: bool = False
-    # A host-inferred ``openai_compatible`` endpoint is unverifiable — it could be a trusted
+    # A host-inferred ``openai_compatible`` endpoint is unverifiable - it could be a trusted
     # local model OR a proxy fronting a frontier API, and the engine does NOT probe it (a proxy
     # could spoof any probe anyway). Generation approval for it additionally requires this
-    # explicit acknowledgment — a HUMAN attestation that it is a trusted local model, not a
-    # verification the engine performed — so a frontier proxy can't be silently approved to
+    # explicit acknowledgment - a HUMAN attestation that it is a trusted local model, not a
+    # verification the engine performed - so a frontier proxy can't be silently approved to
     # launder outputs into training data. This flag is the speed-bump by design: it converts an
     # unverifiable identity into a deliberate, on-the-record user decision.
     acknowledge_untrusted_endpoint: bool = False
@@ -139,8 +141,7 @@ DEFAULT_PROVIDER_POLICIES: dict[str, ProviderPolicy] = {
         requires_api_key=True,
         license_or_terms_note=(
             "Google-hosted Gemini/PaLM output is evaluator-only under CorpusStudio's "
-            "fail-closed default provenance policy; explicitly authorize provenance before "
-            "using it as trainable data."
+            "fail-closed provenance policy; it can never be authorized as trainable data."
         ),
         default_policy_source="builtin",
         **_EVALUATOR_ONLY,
@@ -179,11 +180,129 @@ DEFAULT_PROVIDER_POLICIES: dict[str, ProviderPolicy] = {
     ),
 }
 
-_FRONTIER_ROUTE_PARENTS = {"openai", "anthropic", "google"}
+# Hosted frontier vendors whose output may never become training data. They are evaluator-only and
+# no override, approval, allowlist or acknowledgment can re-enable trainable generation for them.
+FRONTIER_PROVIDER_IDS = frozenset({"openai", "anthropic", "google"})
+_FRONTIER_ROUTE_PARENTS = FRONTIER_PROVIDER_IDS
+
+# Left and right token boundaries for the frontier-name matcher: the neighbour must not be a letter
+# or digit, so "o1" does not match inside "foo1" and "palm" does not match inside "napalm".
+_LEFT = r"(?<![a-z0-9])"
+_RIGHT = r"(?![a-z0-9])"
+
+# Model-family names served only by a frontier vendor. Any one of these anywhere in a name is
+# decisive. The GPT pattern is version-shaped (gpt-3 to gpt-9, hyphen optional) so open GPT-family
+# weights (gpt2, gpt-2, gpt-neo, gpt-neox, gpt-j) and the gpt4all runtime are not matched.
+_FRONTIER_MODEL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"claude"), "anthropic"),
+    (re.compile(r"anthropic"), "anthropic"),
+    (re.compile(r"chatgpt"), "openai"),
+    (re.compile(_LEFT + r"gpt[-_. ]?[3-9](?!all)"), "openai"),
+    (re.compile(_LEFT + r"gpt[-_. ]?image"), "openai"),
+    # The o-series is matched only where a model name starts (the whole string, or after a vendor
+    # separator), so open models that end in "-o1" (Marco-o1, Skywork-o1) are not quarantined.
+    (re.compile(r"(?:^|[/:\s])o[1-9]" + _RIGHT), "openai"),
+    (re.compile(_LEFT + r"(?:davinci|babbage)(?![a-z])"), "openai"),
+    (re.compile(_LEFT + r"(?:text|code)-(?:curie|ada|cushman)" + _RIGHT), "openai"),
+    (re.compile(_LEFT + r"codex-mini"), "openai"),
+    (re.compile(_LEFT + r"computer-use-preview"), "openai"),
+    (re.compile(_LEFT + r"dall-?e" + _RIGHT), "openai"),
+    (re.compile(_LEFT + r"learnlm"), "google"),
+    (re.compile(r"gemini"), "google"),
+    (re.compile(_LEFT + r"palm(?![a-z])"), "google"),
+    (re.compile(_LEFT + r"bard" + _RIGHT), "google"),
+    (re.compile(_LEFT + r"(?:text|chat|code|codechat)-(?:bison|unicorn|gecko)"), "google"),
+)
+
+# Vendor names. A bare vendor (or a vendor plus an unrecognized model) is frontier, but OpenAI and
+# Google also publish open weights under their own names (gpt-oss, gpt2, Gemma, T5, BERT), so a
+# vendor match is dropped when the same name carries one of that vendor's open-weight families.
+# "openai_compatible" (a local server protocol) and "openai-community" (the Hugging Face org for
+# GPT-2 weights) are not the vendor. Anthropic publishes no open weights, so it is a model pattern.
+_FRONTIER_VENDOR_PATTERNS: tuple[tuple[re.Pattern[str], str, re.Pattern[str]], ...] = (
+    (
+        re.compile(_LEFT + r"(?:azure)?openai(?![-_ ]?(?:compat|community))"),
+        "openai",
+        re.compile(r"gpt-?oss|" + _LEFT + r"gpt-?2(?![0-9])|whisper|" + _LEFT + r"clip" + _RIGHT),
+    ),
+    (
+        re.compile(_LEFT + r"google(?:ai|[-_ ]?genai)?" + _RIGHT),
+        "google",
+        re.compile(
+            r"gemma|flan|bert|pegasus|electra|siglip|bigbird|"
+            + _LEFT
+            + r"(?:mt|byt|long|umt)?t5(?![0-9])|"
+            + _LEFT
+            + r"ul2"
+            + _RIGHT
+            + "|"
+            + _LEFT
+            + r"vit"
+            + _RIGHT
+        ),
+    ),
+)
+
+
+# Common Cyrillic and Greek letters that look like the Latin letters in frontier names. Folding them
+# keeps a lookalike spelling (a Cyrillic "c" in "claude") from slipping past the matcher.
+_LOOKALIKES = str.maketrans(
+    {
+        "\u0430": "a", "\u0441": "c", "\u0435": "e", "\u043e": "o", "\u0440": "p",
+        "\u0445": "x", "\u0443": "y", "\u0456": "i", "\u04cf": "l", "\u0501": "d",
+        "\u0261": "g", "\u03bf": "o", "\u03b1": "a", "\u03c1": "p", "\u03b5": "e",
+    }
+)
+
+
+def _normalize_identity(name: object) -> str:
+    """Fold a declared identity for matching: NFKC, case-fold, drop invisible format characters
+    (zero-width spaces, soft hyphens), map every dash character to "-" and fold lookalike letters."""
+
+    text = unicodedata.normalize("NFKC", str(name)).casefold()
+    folded = []
+    for char in text:
+        category = unicodedata.category(char)
+        if category == "Cf":
+            continue
+        if category == "Pd":
+            folded.append("-")
+            continue
+        folded.append(char)
+    return "".join(folded).translate(_LOOKALIKES).strip()
+
+
+def frontier_provider_for_name(name: str | None) -> str | None:
+    """Return "anthropic", "openai" or "google" when ``name`` names a frontier model, else None.
+
+    ``name`` may be any identity string: a bare model id (``claude-opus-4-8``, ``GPT4o``), a routed
+    or proxied tag (``openai_compatible/claude-3-opus``, ``litellm/claude``), a cloud form
+    (``us.anthropic.claude-sonnet-4``, ``bedrock/anthropic.claude``, ``models/gemini-2.5``,
+    ``vertex_ai/gemini``) or a provider id. The match is case-insensitive (after NFKC folding) and
+    looks anywhere in the string with token boundaries. Open-weight names (gpt2, gpt-neo, gpt-j,
+    gemma, olmo, llama, qwen, mistral, phi) return None.
+
+    This is the single source of truth for frontier names: generation policy, the training-time
+    trace recheck and the dataset provenance gate all call it. It reads a declared name only and
+    cannot tell where text actually came from.
+    """
+
+    if name is None:
+        return None
+    normalized = _normalize_identity(name)
+    if not normalized:
+        return None
+    for pattern, provider in _FRONTIER_MODEL_PATTERNS:
+        if pattern.search(normalized):
+            return provider
+    for pattern, provider, open_weights in _FRONTIER_VENDOR_PATTERNS:
+        if pattern.search(normalized) and not open_weights.search(normalized):
+            return provider
+    return None
 
 
 def route_parent(route_id: str) -> str:
-    """OpenRouter route ids look like 'openai/gpt-4o' — the parent is the prefix."""
+    """OpenRouter route ids look like 'openai/gpt-4o' - the parent is the prefix."""
 
     return route_id.split("/", 1)[0].strip().lower()
 
@@ -193,16 +312,16 @@ def infer_provider_id(backend: str | None, base_url: str | None) -> str:
 
     Heuristic: a base_url host of api.openai.com / api.anthropic.com /
     openrouter.ai maps to that provider; otherwise an OpenAI-compatible backend
-    is treated as a local server. Documented as a heuristic — set an explicit
+    is treated as a local server. Documented as a heuristic - set an explicit
     provider_id when it matters.
 
-    Trust boundary (honest scope): identity is inferred from the URL HOSTNAME only —
+    Trust boundary (honest scope): identity is inferred from the URL HOSTNAME only -
     it is not a probe and does not verify what actually answers at ``base_url``. A
     reverse proxy on a benign-looking host can front any frontier API, and this cannot
     tell. That is exactly why generation for a host-inferred ``openai_compatible``
     endpoint additionally requires ``acknowledge_untrusted_endpoint`` (a human vouch,
-    see ProviderPolicy): the classification narrows the risk, the acknowledgment — not
-    this function — is what authorizes trainable generation.
+    see ProviderPolicy): the classification narrows the risk, the acknowledgment - not
+    this function - is what authorizes trainable generation.
     """
 
     normalized = (backend or "").replace("_", "-").lower()
@@ -254,11 +373,23 @@ _OVERRIDE_ALLOWED_KEYS = frozenset(
 )
 
 
-def _is_frontier(provider_id: str, route_id: str | None) -> bool:
-    """Whether generation must be hard-blocked regardless of overrides/approval."""
+def _is_frontier(
+    provider_id: str, route_id: str | None, model_id: str | None = None
+) -> bool:
+    """Whether generation must be hard-blocked regardless of overrides/approval.
+
+    A frontier model name in the provider id, the model id or the route id is decisive whatever
+    the provider id says, so a local ``openai_compatible`` or ``ollama`` endpoint that reports
+    ``claude-...`` is blocked even when the user acknowledged it as a trusted local endpoint.
+    """
 
     provider_id = provider_id.strip().lower()
     if provider_id in _FRONTIER_ROUTE_PARENTS:
+        return True
+    if any(
+        frontier_provider_for_name(value) is not None
+        for value in (provider_id, model_id, route_id)
+    ):
         return True
     if provider_id == "openrouter" and route_id:
         # A bare (slash-less) route id can't be vetted, so treat it as frontier
@@ -269,15 +400,17 @@ def _is_frontier(provider_id: str, route_id: str | None) -> bool:
     return False
 
 
-def is_frontier_generation_source(provider_id: str, route_id: str | None = None) -> bool:
+def is_frontier_generation_source(
+    provider_id: str, route_id: str | None = None, model_id: str | None = None
+) -> bool:
     """Public fail-closed classifier used again when trace data reaches training.
 
     Provider-policy snapshots are provenance, not authority. Admission code must reapply this
     non-overridable built-in rule instead of trusting a self-contained snapshot to authorize a
-    frontier provider or OpenRouter route.
+    frontier provider, OpenRouter route or frontier-named model (requested or backend-reported).
     """
 
-    return _is_frontier(provider_id, route_id)
+    return _is_frontier(provider_id, route_id, model_id)
 
 
 def _apply_frontier_block(policy: ProviderPolicy) -> ProviderPolicy:
@@ -299,8 +432,9 @@ def resolve_policy(
     """Resolve the effective policy for a provider/model/route.
 
     Applies OpenRouter route inheritance, then any user overrides (restricted to
-    a safe key allowlist), then re-asserts the frontier block last so no override
-    or route-id spelling can grant generation to a frontier provider/route.
+    a safe key allowlist), then re-asserts the frontier block last so no override,
+    route-id spelling or local endpoint serving a frontier-named model can grant
+    generation to a frontier provider, route or model.
     """
 
     provider_id = provider_id.strip().lower()
@@ -308,7 +442,7 @@ def resolve_policy(
         raise ValueError("provider_id cannot be blank")
     base = DEFAULT_PROVIDER_POLICIES.get(provider_id) or _fallback_policy(provider_id)
     policy = base.model_copy(update={"model_id": model_id, "route_id": route_id})
-    frontier = _is_frontier(provider_id, route_id)
+    frontier = _is_frontier(provider_id, route_id, model_id)
 
     if provider_id == "openrouter" and route_id:
         policy = policy.model_copy(update={"route_parent": route_parent(route_id)})
@@ -404,7 +538,7 @@ def authorize_action(policy: ProviderPolicy | None, action: str) -> None:
 
     A trainable action with **no policy** FAILS CLOSED: a missing policy is an
     unverified provider, and trainable data must never be generated without an
-    explicitly approved one. Evaluator actions with no policy are permitted — they
+    explicitly approved one. Evaluator actions with no policy are permitted - they
     create no trainable data, and the CLI always resolves a policy in practice.
     """
 

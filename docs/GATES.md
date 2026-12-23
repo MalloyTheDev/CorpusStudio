@@ -111,19 +111,28 @@ faking a pass.
 
 `provenance-gate <path> [--teacher-field meta.teacher] [--strict] [--allow-teacher <name>] [--project-dir <p>]`
 reads each row's declared **teacher** — the model/provider that *generated* the row — and
-buckets it: **quarantined** (a known restricted provider whose terms forbid training on its
-outputs, e.g. Anthropic/OpenAI/Google Gemini or PaLM), **pass** (a recognized open/local provider, or a teacher the
-user allow-listed), or **unknown** (untagged / unrecognized → *quarantine-until-verified*). The
+buckets it: **quarantined** (a frontier provider whose terms forbid training on its
+outputs: Anthropic/Claude, OpenAI or Google Gemini/PaLM, matched by the shared frontier-name
+matcher, so Bedrock, Vertex, LiteLLM and proxy-style names and `gpt4`/`GPT4o` are caught),
+**pass** (a recognized open/local provider, or a non-frontier teacher the user allow-listed), or
+**unknown** (untagged / unrecognized → *quarantine-until-verified*). The
 verdict **blocks** on any quarantined row (and, under `--strict`, any unknown); unknown rows
 otherwise **warn**. It reuses the provider policy (`resolve_policy`) — the licensing counterpart
 to `provider-policy` (which gates generation-*time*) and `run-provenance` (a run fingerprint);
 neither of those walks a dataset per row. A project `provenance_allowlist.json` (or repeated
-`--allow-teacher`) declares an open/MIT teacher trainable-clean.
+`--allow-teacher`) declares an open/MIT teacher trainable-clean. The frontier check runs **before**
+the allowlist, so no entry can clear a Claude, OpenAI or Google teacher (no exceptions);
+`provenance-allowlist-set` and `export --allow-teacher` refuse frontier keys. See
+[`PROVIDER_POLICY.md`](PROVIDER_POLICY.md#training-data-provenance) for the matcher and the
+full list of places the check runs.
 
 Standalone it is **advisory** (exit 0, verdict in the report + a human table on stderr). It
 becomes an **enforcement point** via `export --check-provenance`, which **refuses the export
 (exit 2)** if any row is quarantined — `--provenance-strict` also blocks unknown provenance —
-exactly like the PII export gate refuses an export with unmasked secrets.
+exactly like the PII export gate refuses an export with unmasked secrets. `platform-plan` also
+runs it on the training dataset (and GRPO prompts) at the sealed dataset
+digest, and on each pretraining shard found at plan time at its declared content hash, and **refuses to seal the plan** on any frontier-teacher row; unknown teachers there are a
+warning with a count.
 
 **Honesty**: the verdict trusts each row's *declared* teacher — a mislabeled or omitted teacher
 is not caught by content, `unknown ≠ safe` (it is quarantine-until-verified), and a `pass`

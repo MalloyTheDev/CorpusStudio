@@ -133,7 +133,7 @@ Project folders can also contain:
 - `reviewed_fixes.json`
 - `evaluation_failure_filters.json`
 - `gate_thresholds.json` and `gate_reports/` (per-project gate config + saved gate reports)
-- `provenance_allowlist.json` (approved teacher/providers for the per-row provenance gate)
+- `provenance_allowlist.json` (approved non-frontier teacher/providers for the per-row provenance gate; it can never clear a Claude, OpenAI or Google teacher)
 - `dataset_versions/` — immutable, content-addressed dataset snapshots (stored in `dataset_versions/row_store.jsonl`)
 - `training_runs/` (the durable run registry) and `model_artifacts/` (tracked adapters/checkpoints)
 

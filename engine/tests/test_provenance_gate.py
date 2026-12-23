@@ -117,15 +117,18 @@ def test_recognized_local_provider_is_trainable_clean():
     assert provider == "ollama"
 
 
-def test_allowlist_cannot_be_bypassed_but_frontier_stays_quarantined():
-    # Even if a user tries to allow-list a frontier teacher, the allow-list only
-    # affects the note→PASS path; a bare-frontier resolve stays blocked otherwise.
-    # (Allow-listing IS the user's explicit override, so PASS here is by design;
-    # the guardrail is that resolve_policy's frontier block can't be flipped by
-    # project overrides — verified in the policy tests. This asserts the allow-list
-    # is an *explicit* opt-in, not a default.)
-    default_status, _, _ = classify_teacher("claude-opus-4-8")
-    assert default_status is TeacherStatus.QUARANTINED
+def test_allowlist_cannot_clear_a_frontier_teacher():
+    # The frontier check runs BEFORE the allowlist: allow-listing a Claude teacher by its exact name,
+    # its bare family name or its provider never turns its rows into PASS.
+    for allowlist in (
+        {"claude-opus-4-8": "MIT?"},
+        {"claude": "oops"},
+        {"anthropic": "oops"},
+    ):
+        status, provider, note = classify_teacher("claude-opus-4-8", allowlist)
+        assert status is TeacherStatus.QUARANTINED
+        assert provider == "anthropic"
+        assert "never be allow-listed" in note
 
 
 # ---- run_provenance_gate: the WBG scenario -----------------------------------
@@ -309,12 +312,59 @@ def test_cli_report_is_the_net_diff_not_raw_ops(tmp_path):
     # report must reflect the NET state - it appears in `added`, never in `removed`.
     result = _runner.invoke(
         app,
-        ["provenance-allowlist-set", str(tmp_path), "--remove", "claude", "--allow", "claude=oops", "--json"],
+        [
+            "provenance-allowlist-set",
+            str(tmp_path),
+            "--remove",
+            "mistral",
+            "--allow",
+            "mistral=Apache-2.0",
+            "--json",
+        ],
     )
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
-    assert payload["allowlist"] == {"claude": "oops"}
-    assert payload["added"] == ["claude"] and payload["removed"] == [] and payload["not_found"] == []
+    assert payload["allowlist"] == {"mistral": "Apache-2.0"}
+    assert payload["added"] == ["mistral"] and payload["removed"] == [] and payload["not_found"] == []
+
+
+def test_cli_allow_refuses_frontier_teachers_and_writes_nothing(tmp_path):
+    for teacher in ("claude", "anthropic/claude-3=MIT", "gpt-4o", "google", "us.anthropic.claude-sonnet-4"):
+        result = _runner.invoke(app, ["provenance-allowlist-set", str(tmp_path), "--allow", teacher])
+        assert result.exit_code == 1, (teacher, result.output)
+        assert "Refusing to allow-list" in result.output
+        assert "never be used as training data" in result.output
+        assert not (tmp_path / "provenance_allowlist.json").exists()
+
+
+def test_cli_values_json_refuses_frontier_keys_and_keeps_the_old_file(tmp_path):
+    save_provenance_allowlist(tmp_path, {"qwen": "Apache-2.0"})
+    result = _runner.invoke(
+        app,
+        [
+            "provenance-allowlist-set",
+            str(tmp_path),
+            "--values-json",
+            '{"qwen": "Apache-2.0", "gemini-2.5-pro": "terms"}',
+        ],
+    )
+    assert result.exit_code == 1
+    assert "'gemini-2.5-pro'" in result.output
+    assert load_provenance_allowlist(tmp_path) == {"qwen": "Apache-2.0"}
+
+
+def test_cli_rewrite_drops_frontier_keys_left_by_an_old_version(tmp_path):
+    # An allowlist written before frontier keys were refused still loads without them, and the next
+    # write leaves them out of the file for good.
+    (tmp_path / "provenance_allowlist.json").write_text(
+        json.dumps({"claude": "old approval", "qwen": "Apache-2.0"}), encoding="utf-8"
+    )
+    result = _runner.invoke(
+        app, ["provenance-allowlist-set", str(tmp_path), "--allow", "mistral=Apache-2.0", "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    stored = json.loads((tmp_path / "provenance_allowlist.json").read_text(encoding="utf-8"))
+    assert stored == {"mistral": "Apache-2.0", "qwen": "Apache-2.0"}
 
 
 def test_cli_values_json_discloses_dropped_approvals(tmp_path):

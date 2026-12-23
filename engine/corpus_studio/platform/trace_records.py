@@ -357,6 +357,26 @@ def build_reasoning_trace_record(
     return seal_trace_record(record)
 
 
+def legacy_row_declared_teacher(row: dict[str, Any]) -> str | None:
+    """The teacher a legacy (non-TraceRecord) row declares in ``meta.teacher``, or None."""
+
+    from corpus_studio.gates.provenance_gate import row_teacher_label  # noqa: PLC0415
+
+    return row_teacher_label(row)
+
+
+def legacy_row_frontier_teacher(row: dict[str, Any]) -> str | None:
+    """The declared ``meta.teacher`` of a legacy row when it names a frontier model (Claude,
+    OpenAI or Google), else None. Such a row can never be migrated into, or trained as, a trace."""
+
+    from corpus_studio.gates.provenance_gate import frontier_teacher_provider  # noqa: PLC0415
+
+    teacher = legacy_row_declared_teacher(row)
+    if teacher is not None and frontier_teacher_provider(teacher) is not None:
+        return teacher
+    return None
+
+
 def trace_record_from_legacy_row(
     row: dict[str, Any],
     *,
@@ -364,12 +384,28 @@ def trace_record_from_legacy_row(
     created_at: str | None = None,
     trace_id: str | None = None,
 ) -> TraceRecord:
+    """Migrate one legacy row into a pending ``imported`` TraceRecord.
+
+    A row whose ``meta.teacher`` names a frontier model is refused: an ``imported`` producer carries
+    no model policy evidence, so migrating it would silently drop the teacher and let a human
+    approval make frontier output trainable. A non-frontier declared teacher is kept as a note."""
+
     if is_trace_record_row(row):
         raise TraceRecordError("row is already a TraceRecord")
+    frontier_teacher = legacy_row_frontier_teacher(row)
+    if frontier_teacher is not None:
+        raise TraceRecordError(
+            f"legacy trace row declares teacher '{frontier_teacher}', a frontier model whose "
+            "output can never be used for training; it cannot be migrated"
+        )
     from corpus_studio.training.traces import trace_from_row  # noqa: PLC0415
 
     raw_tags = row.get("tags")
     tags: list[Any] = raw_tags if isinstance(raw_tags, list) else []
+    notes = ["Migrated from an unsealed legacy trace row; missing evidence was not invented."]
+    declared_teacher = legacy_row_declared_teacher(row)
+    if declared_teacher is not None:
+        notes.append(f"Legacy row declared meta.teacher: {declared_teacher}")
     return build_reasoning_trace_record(
         trace=trace_from_row(row),
         source=source,
@@ -377,7 +413,7 @@ def trace_record_from_legacy_row(
         created_at=created_at,
         trace_id=trace_id,
         tags=[str(item) for item in tags],
-        notes=["Migrated from an unsealed legacy trace row; missing evidence was not invented."],
+        notes=notes,
     )
 
 
@@ -512,8 +548,16 @@ def _model_policy_evidence_issues(
         producer.policy_snapshot
     ):
         issues.append("stored model policy snapshot does not match current external authority")
-    if is_frontier_generation_source(producer.provider_id or "", producer.route_id):
-        issues.append("frontier providers/routes cannot supply trainable trace data")
+    # Recheck every identity the producer recorded, including the requested and the
+    # backend-reported model names: a local endpoint that answered as a frontier model is frontier.
+    if any(
+        is_frontier_generation_source(producer.provider_id or "", route, model)
+        for route, model in (
+            (producer.route_id, producer.model_id),
+            (requested_route_id, producer.requested_model_id),
+        )
+    ):
+        issues.append("frontier providers/routes/models cannot supply trainable trace data")
     return issues
 
 
@@ -618,6 +662,13 @@ def check_trace_dataset_for_training(
             )
             continue
         legacy_rows += 1
+        frontier_teacher = legacy_row_frontier_teacher(row)
+        if frontier_teacher is not None:
+            blocked.append(
+                f"row {index}: legacy trace row declares teacher '{frontier_teacher}', a frontier "
+                "model whose output can never be used for training"
+            )
+            continue
         metadata = row.get("meta")
         if isinstance(metadata, dict) and metadata.get("trace_record_hash") is not None:
             blocked.append(

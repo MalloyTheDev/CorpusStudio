@@ -41,14 +41,24 @@ def test_provenance_gate_emits_json_and_stays_exit_zero(tmp_path):
 
 
 def test_provenance_gate_allowlist_merge_changes_the_verdict(tmp_path):
-    # A restricted teacher quarantines; --allow-teacher must merge into the allowlist and move it out
-    # (the allowlist-merge branch the CLI owns, not the library core).
+    # An unrecognized open teacher is UNKNOWN; --allow-teacher must merge into the allowlist and move
+    # it to PASS (the allowlist-merge branch the CLI owns, not the library core).
+    ds = tmp_path / "d.jsonl"
+    _write_rows(ds, [{"prompt": "p", "response": "r", "meta": {"teacher": "z-ai/glm-5.2"}}])
+    unknown = runner.invoke(app, ["provenance-gate", str(ds)])
+    allowed = runner.invoke(app, ["provenance-gate", str(ds), "--allow-teacher", "z-ai/glm-5.2"])
+    assert unknown.exit_code == 0 and allowed.exit_code == 0
+    assert json.loads(unknown.stdout)["unknown_rows"] == 1
+    assert json.loads(allowed.stdout)["trainable_rows"] == 1
+
+
+def test_provenance_gate_refuses_to_allow_list_a_frontier_teacher(tmp_path):
     ds = tmp_path / "d.jsonl"
     _write_rows(ds, [{"prompt": "p", "response": "r", "meta": {"teacher": "anthropic/claude"}}])
-    blocked = runner.invoke(app, ["provenance-gate", str(ds)])
-    allowed = runner.invoke(app, ["provenance-gate", str(ds), "--allow-teacher", "anthropic/claude"])
-    assert blocked.exit_code == 0 and allowed.exit_code == 0
-    assert json.loads(blocked.stdout) != json.loads(allowed.stdout)
+    result = runner.invoke(app, ["provenance-gate", str(ds), "--allow-teacher", "anthropic/claude"])
+    assert result.exit_code == 1
+    assert "Refusing to allow-list 'anthropic/claude'" in result.stderr
+    assert result.stdout == ""  # no report: the refusal happens before the gate runs
 
 
 def test_provenance_gate_rejects_malformed_jsonl(tmp_path):

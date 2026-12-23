@@ -21,7 +21,7 @@ from corpus_studio.platform.trace_records import (
     seal_trace_record,
     trace_record_training_issues,
 )
-from corpus_studio.providers.overrides import approve_generation, load_overrides
+from corpus_studio.providers.overrides import approve_generation, load_overrides, save_overrides
 
 
 runner = CliRunner()
@@ -423,3 +423,118 @@ def test_generated_legacy_output_is_explicitly_non_trainable(tmp_path: Path, mon
     validation = runner.invoke(app, ["trace-validate", str(out), "--require-approved", "--json"])
     assert validation.exit_code == 3
     assert "generated legacy compatibility rows cannot be trained" in validation.output
+
+
+# ---- Claude, OpenAI and Google output never becomes a trainable trace ---------------------------
+
+_TRUSTED_LOCAL = {
+    "outputs_trainable": True,
+    "user_approved_generation": True,
+    "acknowledge_untrusted_endpoint": True,
+}
+
+
+class _ReportsClaudeBackend:
+    """A local OpenAI-compatible endpoint that answers as a Claude model (a proxy in disguise)."""
+
+    def generate(self, request: BackendGenerateRequest) -> BackendGenerateResponse:
+        return BackendGenerateResponse(
+            text=(
+                "<think>Break the task into small parts, verify each intermediate value, "
+                "and then combine them.</think>The final answer."
+            ),
+            model_name="local-model",
+            raw={"model": "claude-3-5-sonnet-20241022"},
+        )
+
+
+def test_trace_generate_rejects_a_backend_that_reports_a_frontier_model(tmp_path: Path, monkeypatch):
+    prompts = tmp_path / "prompts.jsonl"
+    out = tmp_path / "records.jsonl"
+    _write_rows(prompts, [{"prompt": "usable"}])
+    # Even an explicitly approved and acknowledged entry for the reported name cannot clear it.
+    save_overrides(
+        tmp_path,
+        {
+            "openai_compatible/model:local-model": dict(_TRUSTED_LOCAL),
+            "openai_compatible/model:claude-3-5-sonnet-20241022": dict(_TRUSTED_LOCAL),
+        },
+    )
+    monkeypatch.setattr(cli, "_build_backend", lambda *args, **kwargs: _ReportsClaudeBackend())
+
+    result = runner.invoke(
+        app,
+        [
+            "trace-generate",
+            str(prompts),
+            "--out",
+            str(out),
+            "--backend",
+            "openai-compatible",
+            "--base-url",
+            "http://localhost:1234/v1",
+            "--model",
+            "local-model",
+            "--project-dir",
+            str(tmp_path),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert _read_rows(out) == []
+    report = json.loads((tmp_path / "records.report.json").read_text(encoding="utf-8"))
+    assert report["accepted"] == 0 and report["rejected"] == 1
+    assert "blocked from trainable generation" in report["attempts"][0]["reason"]
+
+
+def test_trace_generate_refuses_a_requested_frontier_model_on_a_local_endpoint(
+    tmp_path: Path, monkeypatch
+):
+    prompts = tmp_path / "prompts.jsonl"
+    _write_rows(prompts, [{"prompt": "usable"}])
+    save_overrides(tmp_path, {"openai_compatible/model:claude-3-opus": dict(_TRUSTED_LOCAL)})
+
+    def forbidden_backend(*args, **kwargs):
+        raise AssertionError("backend must not be constructed for a frontier model")
+
+    monkeypatch.setattr(cli, "_build_backend", forbidden_backend)
+    result = runner.invoke(
+        app,
+        [
+            "trace-generate",
+            str(prompts),
+            "--out",
+            str(tmp_path / "records.jsonl"),
+            "--backend",
+            "openai-compatible",
+            "--base-url",
+            "http://localhost:1234/v1",
+            "--model",
+            "claude-3-opus",
+            "--project-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 2
+    assert "Provider policy blocked trace generation" in result.output
+
+
+def test_trace_migrate_refuses_a_frontier_teacher_row(tmp_path: Path):
+    legacy = tmp_path / "legacy.jsonl"
+    output = tmp_path / "pending.jsonl"
+    _write_rows(
+        legacy,
+        [
+            {
+                "prompt": "Q",
+                "thinking": "A detailed enough reasoning process for the answer.",
+                "answer": "A",
+                "meta": {"teacher": "anthropic/claude-opus-4-8"},
+            }
+        ],
+    )
+    result = runner.invoke(app, ["trace-migrate", str(legacy), "--out", str(output)])
+    assert result.exit_code == 2
+    assert "frontier model" in result.output
+    assert "cannot be migrated" in result.output
+    assert not output.exists()

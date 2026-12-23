@@ -59,7 +59,10 @@ Seal a separate artifact:
     corpus-studio trace-validate trace-records.pending.jsonl --json
 
 Migration records absent legacy evidence as absent; it never invents a teacher, revision, dataset
-version, or verification claim.
+version, or verification claim. It does read a declared `meta.teacher`: a row whose teacher is a
+frontier model (Claude/Anthropic, OpenAI or Google, matched by the shared frontier-name matcher in
+[`PROVIDER_POLICY.md`](PROVIDER_POLICY.md#training-data-provenance)) is refused, not converted into
+an `imported` record.
 
 ### Generate candidates
 
@@ -92,7 +95,10 @@ authorize the requested and resolved model and to reproduce the stored snapshot.
 that evidence and external authority again. The current first-party trace trainer accepts
 approved inline reasoning records and ordinary legacy rows; it refuses pending, rejected, tampered,
 foreign-validator, and generated legacy-compatibility rows before runtime probing or model loading.
-Ordinary legacy rows remain compatible but emit an explicit unsealed/no-review warning.
+Ordinary legacy rows remain compatible but emit an explicit unsealed/no-review warning; a legacy row
+whose declared `meta.teacher` is a frontier model is refused. A requested or backend-reported model
+name that matches a frontier name is treated as frontier whatever the provider id, so a local
+endpoint reporting a frontier model fails this recheck too.
 
 The generalized contract can represent tool, agent, verifier, and process-supervision records. The
 current trainer deliberately supports only reasoning plus final-answer segments; unsupported segment

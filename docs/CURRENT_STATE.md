@@ -3,6 +3,17 @@
 Single source of truth for what Corpus Studio actually does today. When another
 doc disagrees with this file, this file wins (and the other doc should be fixed).
 
+2026-12-23 - **frontier-model block tightened**: Claude (Anthropic), OpenAI and Google outputs are
+kept out of training with no exceptions. One shared frontier-name matcher (`providers/policy.py`)
+now catches Bedrock, Vertex, LiteLLM and proxy-style names and `gpt4`/`GPT4o`; the provenance
+allowlist can no longer clear any frontier teacher, Google included (saving a frontier key is
+refused); a local endpoint reporting a frontier model name is treated as frontier; `platform-plan`
+refuses to seal a plan when any training row's declared teacher is a frontier model (untagged or
+unknown teachers are a warning with a count); legacy trace rows and `trace-migrate` check
+`meta.teacher`; AI Assist evaluator actions no longer return replacement rows, and trainable
+suggestions carry `meta.teacher`. Honest limit unchanged: the check reads declared teachers only. See
+[`PROVIDER_POLICY.md`](PROVIDER_POLICY.md#training-data-provenance).
+
 Last reconciled: 2026-08-08 — **pairwise reward modeling (reward_model) is workload_verified** (the
 first-party `RewardRunner` lane trains a QLoRA SEQ_CLS scalar score head under a Bradley-Terry loss end to
 end - a Qwen2.5-0.5B GPU bring-up through the managed `execute_run`, supervisor-admitted evidence +
@@ -168,7 +179,7 @@ per-item error isolation, and off-thread document opens.
 
 **Govern & gate**
 - Role-based provider/model capability policy, enforced **in the engine** (not
-  just the UI): OpenAI/Anthropic evaluator-only by default; Ollama/local
+  just the UI): OpenAI/Anthropic/Google evaluator-only with no override; Ollama/local
   generation only when explicitly approved via project-local
   `provider_policy_overrides.json`; OpenRouter route-aware. CLI `provider-policy`
   / `provider-approve`; surfaced by a **Provider Generation Policy** panel in the
@@ -192,8 +203,9 @@ per-item error isolation, and off-thread document opens.
   (e.g. Anthropic/OpenAI/Google Gemini or PaLM), the counterpart to `provider-policy`
   (generation-time). Buckets
   into trainable / quarantined / unknown; **blocks** on quarantined (`--strict` also on
-  unknown). Reuses the provider policy; a `provenance_allowlist.json` / `--allow-teacher`
-  clears open teachers. Surfaced by a **Check provenance** button in the desktop Gates panel,
+  unknown). Reuses the provider policy and the shared frontier-name matcher; a
+  `provenance_allowlist.json` / `--allow-teacher` clears open teachers but never a frontier one
+  (2026-12-23). `platform-plan` also refuses to seal on a frontier-teacher row. Surfaced by a **Check provenance** button in the desktop Gates panel,
   and enforced before writing a training deliverable via `export --check-provenance`
   (refuses the export on a quarantined row). Trusts the *declared* teacher; unknown ≠ safe.
   See [`GATES.md`](GATES.md).
@@ -329,7 +341,7 @@ per-item error isolation, and off-thread document opens.
   separate immutable human-review decision. `trace-generate` now fails closed on requested-provider
   policy before any backend call, reauthorizes the backend-reported model, writes pending records plus
   a sanitized per-attempt report, and never promotes self-filtering to review. `trace-migrate`
-  explicitly seals legacy rows; `trace-review` recomputes engine validation and writes
+  explicitly seals legacy rows (refusing a frontier `meta.teacher`, 2026-12-23); `trace-review` recomputes engine validation and writes
   approved/rejected successors; `trace-validate --require-approved` and first-party trainer admission recheck
   validation, current external project policy (unknown/frontier default-deny), and segment semantics,
   then refuse pending/rejected/tampered/unsupported records before model loading. The built-in `trace` draft
