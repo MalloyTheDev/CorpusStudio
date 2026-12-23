@@ -1,7 +1,7 @@
 """Close the train→eval loop: a grounded, honest "evaluate the model you just
 trained" plan for a finished training run.
 
-The *verification* machinery already exists — a run carries linked before/after
+The *verification* machinery already exists: a run carries linked before/after
 evaluation reports and the regression gate compares them
 (``gates/runner.run_training_run_gate``). What is missing is the OPERATOR PATH
 from "the run succeeded" to a linked after-eval, because producing that after-eval
@@ -12,12 +12,12 @@ serve the model, run the Evaluation Studio against it, link the report to the ru
 the result.
 
 Honesty boundary: the serve step is a REMINDER with a clearly-labelled example,
-not a guarantee — the exact command depends on the adapter/checkpoint format and
+not a guarantee: the exact command depends on the adapter/checkpoint format and
 your serving stack (Ollama, vLLM, TGI, ...), which this engine does not inspect.
 The eval / link / gate commands are exact and copy-pasteable once the model is
 served and named. Nothing here runs a model, contacts a backend, or serves
 anything; it only composes commands from the run record. A plan is only "ready"
-for a run that actually SUCCEEDED — you cannot evaluate a model a run never
+for a run that actually SUCCEEDED: you cannot evaluate a model a run never
 produced.
 """
 
@@ -33,7 +33,7 @@ from corpus_studio.training.run_registry import SUCCEEDED
 # gate steps can reference it deterministically.
 _AFTER_EVAL_REL = "eval_reports/after-{run_id}.json"
 
-# Clearly-labelled placeholders — a plan stays copy-pasteable but is honest that
+# Clearly-labelled placeholders: a plan stays copy-pasteable but is honest that
 # these must be filled in (the served name is chosen by the user at serve time;
 # the held-out set + schema come from the baseline eval).
 _SERVED_PLACEHOLDER = "<your-served-model>"
@@ -119,30 +119,30 @@ def build_eval_handoff(
             after_eval_path=after_eval_rel,
             note=(
                 f"This run's status is '{status or 'unknown'}', not '{SUCCEEDED}'. There is no "
-                "produced model to evaluate yet — close the loop once the run succeeds."
+                "produced model to evaluate yet; close the loop once the run succeeds."
             ),
             steps=[],
         )
 
     # First-party runs (corpus_studio) produce a LoRA ADAPTER, so the serve step is different from the
     # generic external-trainer one: merge it (train-merge / the Merge-adapter button) then serve, or
-    # serve base+adapter unmerged. Read the target off the run record — no signature change needed.
+    # serve base+adapter unmerged. Read the target off the run record; no signature change needed.
     target_normalized = (getattr(run, "target", "") or "").strip().lower().replace("-", "_")
     is_first_party = target_normalized in {"corpus_studio", "corpusstudio", "corpus", "first_party", "firstparty"}
     if is_first_party:
         serve_detail = (
             f"This run produced a LoRA adapter in {output_dir or '<output_dir>'}. To serve it, either "
-            "(a) MERGE it into a standalone model first — "
+            "(a) MERGE it into a standalone model first: "
             f"`corpus-studio train-merge {_quote(output_dir) if output_dir else '<adapter-dir>'}` (or the "
             "Training tab's 'Merge adapter' button, which falls back to CPU-offload / adapter-only on a "
-            "small GPU) — then serve the merged model, or (b) serve the base + adapter unmerged (vLLM "
+            "small GPU), then serve the merged model, or (b) serve the base + adapter unmerged (vLLM "
             "`--enable-lora`, or `peft.PeftModel.from_pretrained` at load). CorpusStudio does NOT serve "
             "models; pick the path your stack supports, then name the served model for the next step."
         )
     else:
         serve_detail = (
             f"Serve the model this run produced (in {output_dir or '<output_dir>'}) so the "
-            "Evaluation Studio can reach it. CorpusStudio does NOT serve models — this step is external "
+            "Evaluation Studio can reach it. CorpusStudio does NOT serve models; this step is external "
             "and depends on the checkpoint/adapter format and your stack. Example (Ollama, GGUF): "
             f"`ollama create {served} -f Modelfile` with a Modelfile FROM the produced weights; or "
             "serve with vLLM / TGI at an OpenAI-compatible endpoint and use `--backend "
@@ -185,7 +185,7 @@ def build_eval_handoff(
             detail=(
                 "Record the after-eval report and the model it targeted on the run so the regression "
                 "gate can find them. The after-eval-model must be the TRAINED model, not the base "
-                f"model ({base_model or '<base_model>'}) — provenance is only trusted when they differ."
+                f"model ({base_model or '<base_model>'}); provenance is only trusted when they differ."
             ),
             command=link_command,
         ),
@@ -194,7 +194,7 @@ def build_eval_handoff(
             detail=(
                 "Regression-gate the run: it compares the linked before/after reports and BLOCKS a "
                 "promote if the trained model regressed. Honest scope: a PASS means the structured "
-                "score did not drop past the threshold on this held-out set — not proof of quality; "
+                "score did not drop past the threshold on this held-out set, not proof of quality; "
                 "and it WARNs (rather than trusting the delta) if the before/after metrics differ."
             ),
             command=gate_command,
