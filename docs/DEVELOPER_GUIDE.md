@@ -24,11 +24,13 @@ incremental (no big-bang rewrite).
 
 ## Requirements
 
-- **Python 3.12** for local dev (CI runs 3.11); the engine venv is `engine/.venv` (CPython
-  3.12.3, torch-free core + `[dev]`).
+- **Python 3.11** for local dev, matching CI and the `requires-python` floor (`>=3.11`).
+  The pin lives in `.python-version`. The engine venv is `engine/.venv` (torch-free core +
+  `[dev]`).
 - A **native-Linux** host is the current target (Ubuntu 24.04). See
   [`HOST_STATE.md`](HOST_STATE.md) for verified host facts before anything hardware-adjacent.
-- Node.js/npm and the Rust/Tauri prerequisites for building `apps/web`.
+- **Node.js 20** (`.nvmrc`) and **Rust 1.92.0** (`rust-toolchain.toml`, matching the Tauri
+  crate `rust-version`) for building `apps/web`.
 
 ## Native-Linux quick start
 
@@ -38,7 +40,7 @@ Work from the active checkout, not the historical Windows mounts:
 cd /mnt/training-nvme/repos/CorpusStudio
 cp .env.example .env
 cd engine
-python3 -m venv .venv            # first time only
+python3.11 -m venv .venv         # first time only; matches .python-version
 .venv/bin/python -m pip install -e '.[dev]'
 # then the verify gate below
 ```
