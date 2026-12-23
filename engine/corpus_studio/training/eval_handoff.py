@@ -8,7 +8,7 @@ from "the run succeeded" to a linked after-eval, because producing that after-ev
 means *serving* the trained model, which is an external, trainer/format-specific
 step this local-first engine deliberately does not automate. This module turns a
 run's own recorded fields into the concrete, ordered steps that close the loop:
-serve the model, run the Eval Lab against it, link the report to the run, and gate
+serve the model, run the Evaluation Studio against it, link the report to the run, and gate
 the result.
 
 Honesty boundary: the serve step is a REMINDER with a clearly-labelled example,
@@ -142,7 +142,7 @@ def build_eval_handoff(
     else:
         serve_detail = (
             f"Serve the model this run produced (in {output_dir or '<output_dir>'}) so the "
-            "Eval Lab can reach it. CorpusStudio does NOT serve models — this step is external "
+            "Evaluation Studio can reach it. CorpusStudio does NOT serve models — this step is external "
             "and depends on the checkpoint/adapter format and your stack. Example (Ollama, GGUF): "
             f"`ollama create {served} -f Modelfile` with a Modelfile FROM the produced weights; or "
             "serve with vLLM / TGI at an OpenAI-compatible endpoint and use `--backend "
@@ -172,7 +172,7 @@ def build_eval_handoff(
         HandoffStep(
             title="Evaluate the trained model (writes the after-eval report)",
             detail=(
-                "Run the Eval Lab against the SAME held-out set and schema you used for the baseline "
+                "Run the Evaluation Studio against the SAME held-out set and schema you used for the baseline "
                 "(before-eval), or the regression gate cannot compare them. Keep the metric the same "
                 "too: add the baseline's `--judge-model ...` here if the baseline used the LLM judge, "
                 "otherwise both stay on keyword-overlap. Replace the served-model name if you named it "
