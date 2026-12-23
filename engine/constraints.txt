@@ -33,9 +33,9 @@ ruff==0.17.7
 #   uv pip compile engine/pyproject.toml --extra dev -c engine/constraints.txt --python-version 3.11
 # and again with --python-platform windows for the Windows-only entries.
 #
-# typer is held at 0.29.3, the release CI resolved when #1002 was filed, rather than the 0.29.5 that
-# resolves today; moving it is a deliberate bump. orjson stays at 3.13.0 while the advisories in
-# #1001 are open. setuptools is deliberately NOT pinned: CI uses the version the runner provides.
+# These are the versions that resolve on main today (2026-12-22), including typer 0.29.5. orjson is
+# 3.13.0 while the advisories in #1001 are open. setuptools is deliberately NOT pinned: CI uses the
+# version the runner provides.
 #
 # The worker environments in corpus_studio/platform/environments.py pin typer==0.26.8 and
 # orjson==3.11.9 on purpose; those pins describe the verified worker, not the CI test environment.
@@ -66,7 +66,7 @@ pytest-cov==7.1.0
 pyyaml==6.0.5
 rich==15.0.0
 shellingham==1.5.4
-typer==0.29.3
+typer==0.29.5
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 wheel==0.48.0
