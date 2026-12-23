@@ -40,7 +40,7 @@ def test_average_score_excludes_infra_failures_and_counts_them():
     assert report.failed_examples == 2  # the two infra failures still count as failures
 
 
-def test_average_score_is_zero_with_reason_when_all_rows_unavailable():
+def test_average_score_is_null_with_reason_when_all_rows_unavailable():
     results = [
         EvaluationExampleResult(
             example_id="be", prompt="p", expected_output="e", model_output="",
@@ -49,9 +49,10 @@ def test_average_score_is_zero_with_reason_when_all_rows_unavailable():
     ]
     report = EvaluationReport.from_results(dataset="d", model="m", results=results)
     assert report.examples_tested == 1
-    # nothing was measured; the 0.0 is disambiguated by unavailable_examples == examples_tested.
     assert report.unavailable_examples == 1
-    assert report.average_score == 0.0
+    assert report.measured_examples == 0
+    assert report.average_score is None
+    assert report.average_score_unavailable_reason == "no measured examples"
 
 
 def test_evaluation_report_serializes_cleanly():
@@ -89,6 +90,8 @@ def test_evaluation_report_serializes_cleanly():
             "tag": "recursion",
             "examples": 1,
             "failed_examples": 0,
+            "measured_examples": 1,
+            "unavailable_examples": 0,
             "average_score": 80.0,
         }
     ]

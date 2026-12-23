@@ -251,9 +251,39 @@ def regression_gate(
         )
 
     metric_label = _metric_label(after.metric)
+    if after.average_score is None:
+        return GateResult(
+            gate_id="regression",
+            name="Training regression",
+            scope=scope,
+            status=GateStatus.BLOCK,
+            observed=f"after average_score={after.average_score!r}",
+            expected="the after-eval must have a measured average_score",
+            message=(
+                "Cannot promote: the after-eval has no measured average_score "
+                "(every row was unavailable)."
+            ),
+            repair="Re-run the trained-model evaluation so at least one row is measured, then re-link.",
+        )
+    if before.average_score is None:
+        # A null baseline is no baseline. It is not evidence of improvement, so
+        # this comparison must not pass.
+        return GateResult(
+            gate_id="regression",
+            name="Training regression",
+            scope=scope,
+            status=GateStatus.WARN,
+            observed=f"before average_score={before.average_score!r}",
+            expected="the baseline eval must have a measured average_score",
+            message=(
+                "Cannot compare regression: the baseline eval has no measured "
+                "average_score, so there is no baseline and this is not an improvement."
+            ),
+            repair="Re-run the baseline evaluation so at least one row is measured, then re-link.",
+        )
     delta = round(after.average_score - before.average_score, 2)
     observed = (
-        f"after {after.average_score:.1f} vs before {before.average_score:.1f} (Δ{delta:+.1f})"
+        f"after {after.average_score:.1f} vs before {before.average_score:.1f} (delta {delta:+.1f})"
     )
 
     regressed = delta < -thresholds.max_regression_score_drop
@@ -321,7 +351,33 @@ def eval_score_gate(
     scope: GateScope = GateScope.EVALUATION_REPORT,
 ) -> GateResult:
     tested = report.examples_tested
-    pass_rate = (tested - report.failed_examples) / tested if tested else 0.0
+    measured = report.measured_examples or (tested - report.unavailable_examples)
+    pass_rate = (
+        (measured - (report.failed_examples - report.unavailable_examples)) / measured
+        if measured
+        else 0.0
+    )
+    if report.average_score is None:
+        return GateResult(
+            gate_id="eval_score",
+            name="Evaluation score",
+            scope=scope,
+            status=GateStatus.BLOCK,
+            observed=(
+                "average_score unavailable"
+                + (
+                    f" ({report.average_score_unavailable_reason})"
+                    if report.average_score_unavailable_reason
+                    else ""
+                )
+            ),
+            expected=(
+                f"avg >= {thresholds.min_eval_average_score:.0f} and "
+                f"pass rate >= {thresholds.min_eval_pass_rate:.0%}"
+            ),
+            message="Evaluation has no measured average_score.",
+            repair="Re-run the evaluation so at least one row is measured.",
+        )
     below_score = report.average_score < thresholds.min_eval_average_score
     below_pass = pass_rate < thresholds.min_eval_pass_rate
     status = GateStatus.BLOCK if (below_score or below_pass) else GateStatus.PASS
@@ -330,7 +386,7 @@ def eval_score_gate(
         name="Evaluation score",
         scope=scope,
         status=status,
-        observed=f"keyword-overlap avg {report.average_score:.1f}, pass rate {pass_rate:.0%} over {tested} example(s)",
+        observed=f"keyword-overlap avg {report.average_score:.1f}, pass rate {pass_rate:.0%} over {measured} measured example(s)",
         expected=(
             f"avg >= {thresholds.min_eval_average_score:.0f} and "
             f"pass rate >= {thresholds.min_eval_pass_rate:.0%}"

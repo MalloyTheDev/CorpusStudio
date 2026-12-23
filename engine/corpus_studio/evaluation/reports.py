@@ -29,8 +29,10 @@ class EvaluationTagSummary(BaseModel):
 
     tag: str
     examples: int
+    measured_examples: int = 0
+    unavailable_examples: int = 0
     failed_examples: int
-    average_score: float
+    average_score: float | None
 
 
 class EvaluationFailureReasonSummary(BaseModel):
@@ -46,7 +48,7 @@ class EvaluationScoreBandSummary(BaseModel):
     band: str
     examples: int
     failed_examples: int
-    average_score: float
+    average_score: float | None
 
 
 class EvaluationRunSettings(BaseModel):
@@ -85,8 +87,11 @@ class EvaluationReport(BaseModel):
     # Average over MEASURED examples only. Rows whose backend or scorer failed (recorded as scored-0
     # with notes backend_error/scorer_error) are UNAVAILABLE, not measured, and are excluded here - an
     # unavailable metric must not be folded into the quality mean as a fabricated zero.
-    average_score: float
+    # When zero rows are measured, average_score is null and average_score_unavailable_reason is set.
+    average_score: float | None
+    average_score_unavailable_reason: str | None = None
     failed_examples: int
+    measured_examples: int = 0
     # How many examples were unavailable (backend_error/scorer_error) rather than measured; excluded
     # from average_score's denominator but still counted in failed_examples.
     unavailable_examples: int = 0
@@ -116,13 +121,11 @@ class EvaluationReport(BaseModel):
         # Exclude infrastructure-failure rows (backend/scorer errors recorded as scored-0) from the
         # quality mean - "we could not evaluate this row" is not "the model answered maximally wrong".
         measured = [result for result in results if _is_measured(result)]
-        average_score = (
-            round(sum(result.score for result in measured) / len(measured), 2)
-            if measured
-            else 0.0
-        )
+        average_score = _average_score(measured)
+        unavailable_reason = None if measured else "no measured examples"
         failed_results = [result for result in results if not result.passed]
-        weak_tags = sorted({tag for result in failed_results for tag in result.tags})
+        measured_failures = [result for result in measured if not result.passed]
+        weak_tags = sorted({tag for result in measured_failures for tag in result.tags})
         manual_scores = [
             result.manual_score for result in results if result.manual_score is not None
         ]
@@ -133,12 +136,14 @@ class EvaluationReport(BaseModel):
             metric=metric,
             examples_tested=examples_tested,
             average_score=average_score,
+            average_score_unavailable_reason=unavailable_reason,
             failed_examples=len(failed_results),
+            measured_examples=len(measured),
             unavailable_examples=examples_tested - len(measured),
             weak_tags=weak_tags,
             tag_summary=_build_tag_summary(results),
             failure_reason_summary=_build_failure_reason_summary(failed_results),
-            score_band_summary=_build_score_band_summary(results),
+            score_band_summary=_build_score_band_summary(measured),
             manually_scored_examples=len(manual_scores),
             average_manual_score=round(sum(manual_scores) / len(manual_scores), 2)
             if manual_scores
@@ -157,21 +162,23 @@ def _build_tag_summary(
         for tag in tags:
             grouped.setdefault(tag, []).append(result)
 
-    return [
-        EvaluationTagSummary(
-            tag=tag,
-            examples=len(tag_results),
-            failed_examples=sum(1 for result in tag_results if not result.passed),
-            average_score=_average_score(tag_results),
+    summaries: list[EvaluationTagSummary] = []
+    for tag, tag_results in grouped.items():
+        measured = [result for result in tag_results if _is_measured(result)]
+        summaries.append(
+            EvaluationTagSummary(
+                tag=tag,
+                examples=len(tag_results),
+                measured_examples=len(measured),
+                unavailable_examples=len(tag_results) - len(measured),
+                failed_examples=sum(1 for result in measured if not result.passed),
+                average_score=_average_score(measured),
+            )
         )
-        for tag, tag_results in sorted(
-            grouped.items(),
-            key=lambda item: (
-                -sum(1 for result in item[1] if not result.passed),
-                item[0].lower(),
-            ),
-        )
-    ]
+    return sorted(
+        summaries,
+        key=lambda summary: (-summary.failed_examples, summary.tag.lower()),
+    )
 
 
 def _build_failure_reason_summary(
@@ -244,9 +251,9 @@ def _score_band_sort_key(band: str) -> int:
     return order.get(band, 99)
 
 
-def _average_score(results: list[EvaluationExampleResult]) -> float:
+def _average_score(results: list[EvaluationExampleResult]) -> float | None:
     if not results:
-        return 0.0
+        return None
 
     return round(sum(result.score for result in results) / len(results), 2)
 

@@ -66,13 +66,16 @@ def test_single_model_report():
     assert report.model_count == 1
     assert report.best_model == "m"
     assert report.worst_model == "m"
-    assert report.score_spread == 0.0
+    assert report.score_spread is None
+    assert report.score_spread_unavailable_reason == "fewer than two comparable models"
 
 
 def test_empty_reports():
     report = build_benchmark_report("d", [])
     assert report.model_count == 0
     assert report.models == []
+    assert report.score_spread is None
+    assert report.score_spread_unavailable_reason == "fewer than two comparable models"
 
 
 class _ScriptedBackend:

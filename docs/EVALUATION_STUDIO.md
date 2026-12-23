@@ -99,6 +99,8 @@ rubric-based grading, checkpoint comparison, and prompt-template versioning.
   "model": "qwen2.5-coder:7b",
   "examples_tested": 100,
   "average_score": 86.4,
+  "measured_examples": 100,
+  "unavailable_examples": 0,
   "failed_examples": 9,
   "weak_tags": ["recursion", "oop", "error-handling"]
 }
@@ -119,9 +121,11 @@ per-example details:
 - per-example prompt, expected output, model output, score, tags, and notes
 - failed example count
 - weak tags or categories
-- tag summary with example count, failed count, and average score
+- measured and unavailable example counts
+- tag summary with example count, measured/unavailable counts, failed count, and average score over measured rows
 - failure reason summary from result notes or automatic score-threshold failures
-- score band summary for `0-49`, `50-69`, `70-84`, and `85-100`
+- score band summary for measured rows in `0-49`, `50-69`, `70-84`, and `85-100`
+- when zero rows are measured, `average_score` is null with a reason, never 0.0
 - app and engine version metadata
 
 Reports should be JSON first, with Markdown or HTML summaries later.
