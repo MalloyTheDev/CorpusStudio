@@ -71,10 +71,15 @@ def test_schema_conformance_extraction_is_linear_on_a_brace_bomb() -> None:
 
 
 def test_judge_parsing_is_linear_on_a_brace_bomb() -> None:
-    assert _elapsed(parse_eval_judgment, _BRACE_BOMB) < _TIME_BUDGET_SECONDS
-    result = parse_eval_judgment(_BRACE_BOMB)
-    assert result.score == 0.0
-    assert result.rationale is not None and result.rationale.startswith("judge_unparseable")
+    def _parse_or_reject(text: str) -> object:
+        try:
+            return parse_eval_judgment(text)
+        except ValueError:
+            return None
+
+    assert _elapsed(_parse_or_reject, _BRACE_BOMB) < _TIME_BUDGET_SECONDS
+    with pytest.raises(ValueError, match="judge_unparseable"):
+        parse_eval_judgment(_BRACE_BOMB)
 
 
 def test_arena_extraction_is_linear_on_a_brace_bomb() -> None:

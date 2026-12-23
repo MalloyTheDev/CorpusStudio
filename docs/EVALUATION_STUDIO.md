@@ -174,8 +174,11 @@ Trustworthy scoring comes from three deterministic-or-human paths (plus the opt-
   An evaluator model scores each answer 0–100 with a `rationale` (stored per result). The
   judge provider must be **evaluator-authorized** by provider policy (so OpenAI/Anthropic
   are permitted as judges, local models fine); a run with no `--judge-model` makes no cloud
-  call and stays on keyword overlap. Unparseable judge output is flagged
-  (`judge_unparseable`, score 0) rather than crashing the run. The desktop Evaluation tab
+  call and stays on keyword overlap. A judge reply with no finite numeric score
+  (prose, missing score, NaN, or Infinity) is an unavailable `scorer_error` row:
+  it increments `unavailable_examples` and is excluded from `average_score`. It is
+  never recorded as a measured 0 or a fabricated 100. Finite out-of-range values
+  (for example 150) are still clamped to 0-100. The desktop Evaluation tab
   exposes the judge **model, backend, and base-url** (all optional): leaving the judge
   backend/base-url blank reuses the eval run's own provider, or set them for a **local eval
   (Ollama) scored by a cloud judge** (openai-compatible) — the classic mixed setup.
