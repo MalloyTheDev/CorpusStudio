@@ -317,3 +317,62 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running the Corpus Studio shell");
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    /// The bundled webview must ship a real Content-Security-Policy (#570): a null policy removes
+    /// the injection backstop for a window that renders engine output into the DOM.
+    #[test]
+    fn csp_is_set_and_restrictive() {
+        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("tauri.conf.json parses");
+        let csp = config["app"]["security"]["csp"]
+            .as_str()
+            .expect("app.security.csp must be a policy string, not null");
+
+        let directives: Vec<(&str, Vec<&str>)> = csp
+            .split(';')
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .map(|d| {
+                let mut parts = d.split_whitespace();
+                (parts.next().unwrap_or_default(), parts.collect())
+            })
+            .collect();
+        let sources = |name: &str| {
+            directives
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, s)| s.clone())
+        };
+
+        assert_eq!(
+            sources("default-src"),
+            Some(vec!["'self'"]),
+            "default-src must be 'self'"
+        );
+        assert_eq!(
+            sources("object-src"),
+            Some(vec!["'none'"]),
+            "object-src must be 'none'"
+        );
+        assert!(
+            sources("script-src").is_some_and(|s| s.contains(&"'self'")),
+            "script-src must be declared and include 'self'"
+        );
+
+        for (name, srcs) in &directives {
+            for src in srcs {
+                assert_ne!(*src, "'unsafe-eval'", "{name} allows 'unsafe-eval'");
+                assert_ne!(*src, "'unsafe-inline'", "{name} allows 'unsafe-inline'");
+                assert!(!src.contains('*'), "{name} uses a wildcard source: {src}");
+                assert!(
+                    !matches!(*src, "http:" | "https:" | "data:" | "blob:"),
+                    "{name} allows a broad scheme source: {src}"
+                );
+            }
+        }
+    }
+}
