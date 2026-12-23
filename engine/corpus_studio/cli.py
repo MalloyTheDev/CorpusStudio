@@ -3714,6 +3714,9 @@ def examples_append(
         "examples_path": str(examples_path(project_dir)),
         "appended": appended,
         "skipped_invalid": len(invalid),
+        # Every skipped row, uncapped (the stderr note below stops at 20). row_number counts
+        # non-blank lines from 1, because read_jsonl skips blank ones.
+        "skipped": invalid,
         "schema_id": schema_id,
         "schema_source": schema_source,
     }

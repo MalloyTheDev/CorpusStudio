@@ -53,11 +53,46 @@ export interface PreviewReport {
   failed_rows: FailedRow[];
 }
 
+export interface SkippedRow {
+  /** Counts non-blank lines from 1. */
+  row_number: number;
+  issues: string[];
+}
+
 export interface AppendResult {
   examples_path: string;
   appended: number;
   skipped_invalid: number;
+  /** Every skipped row. Absent when an older engine is on PATH. */
+  skipped?: SkippedRow[];
   schema_id: string;
+}
+
+/** A submitted line that was not saved: its original text and the reasons. */
+export interface RejectedRow {
+  text: string;
+  issues: string[];
+}
+
+/** The submitted lines the engine skipped, in order, or null when they cannot be told apart from the
+ *  saved ones. Lines are split and blank ones dropped as the engine does; any disagreement with the
+ *  engine's counts or row numbers gives null, so a caller never discards a row that was not saved. */
+export function keepSkippedRows(submitted: string, result: AppendResult): RejectedRow[] | null {
+  const { appended, skipped_invalid, skipped } = result;
+  if (skipped_invalid === 0) return [];
+  const lines = submitted.split(/\r\n|\r|\n/).filter((line) => line.trim() !== "");
+  if (!skipped || skipped.length !== skipped_invalid || lines.length !== appended + skipped_invalid) {
+    return null;
+  }
+  const rejected: RejectedRow[] = [];
+  let previous = 0;
+  for (const { row_number, issues } of skipped) {
+    const text = lines[row_number - 1];
+    if (text === undefined || row_number <= previous) return null;
+    rejected.push({ text, issues });
+    previous = row_number;
+  }
+  return rejected;
 }
 
 export interface DebtItem {

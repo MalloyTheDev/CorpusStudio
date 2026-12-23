@@ -144,6 +144,73 @@ def test_cli_append_skip_invalid_appends_valid_only(tmp_path: Path):
     assert _read_rows(project) == VALID
 
 
+def _append_skip_invalid(project: Path, src: Path) -> dict:
+    result = runner.invoke(
+        app, ["examples-append", str(project), "--from", str(src), "--skip-invalid", "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    return json.loads(result.stdout)
+
+
+def test_cli_append_json_lists_skipped_rows_with_reasons(tmp_path: Path):
+    project = _project(tmp_path)
+    src = _from_file(
+        tmp_path, [{"output": "no instruction"}, VALID[0], {"instruction": "no output"}, VALID[1]]
+    )
+    payload = _append_skip_invalid(project, src)
+    assert payload["skipped"] == [
+        {"row_number": 1, "issues": ["Missing required field: instruction"]},
+        {"row_number": 3, "issues": ["Missing required field: output"]},
+    ]
+    assert _read_rows(project) == VALID
+
+
+def test_cli_append_json_all_invalid_writes_nothing_and_keeps_every_reason(tmp_path: Path):
+    project = _project(tmp_path)
+    src = _from_file(tmp_path, [{"instruction": "no output"}, {}])
+    payload = _append_skip_invalid(project, src)
+    assert payload["appended"] == 0 and payload["skipped_invalid"] == 2
+    assert payload["skipped"] == [
+        {"row_number": 1, "issues": ["Missing required field: output"]},
+        {
+            "row_number": 2,
+            "issues": [
+                "Missing required field: instruction",
+                "Missing required field: output",
+            ],
+        },
+    ]
+    assert not examples_path(project).exists()
+
+
+def test_cli_append_json_skipped_list_is_not_capped(tmp_path: Path):
+    # the stderr note stops at 20 rows; the JSON must not
+    project = _project(tmp_path)
+    src = _from_file(tmp_path, [{"instruction": f"i{n}"} for n in range(25)] + [VALID[0]])
+    payload = _append_skip_invalid(project, src)
+    assert payload["appended"] == 1 and payload["skipped_invalid"] == 25
+    assert [entry["row_number"] for entry in payload["skipped"]] == list(range(1, 26))
+    assert all(entry["issues"] for entry in payload["skipped"])
+
+
+def test_cli_append_json_skipped_row_number_ignores_blank_lines(tmp_path: Path):
+    project = _project(tmp_path)
+    src = tmp_path / "incoming.jsonl"
+    src.write_text(
+        "\n" + json.dumps(VALID[0]) + "\n\n   \n" + json.dumps({"instruction": "no output"}) + "\n",
+        encoding="utf-8",
+    )
+    payload = _append_skip_invalid(project, src)
+    assert [entry["row_number"] for entry in payload["skipped"]] == [2]
+    assert _read_rows(project) == [VALID[0]]
+
+
+def test_cli_append_json_skipped_is_empty_when_every_row_is_valid(tmp_path: Path):
+    project = _project(tmp_path)
+    payload = _append_skip_invalid(project, _from_file(tmp_path, VALID))
+    assert payload["skipped_invalid"] == 0 and payload["skipped"] == []
+
+
 def test_cli_append_requires_a_schema(tmp_path: Path):
     src = _from_file(tmp_path, VALID)
     result = runner.invoke(app, ["examples-append", str(tmp_path), "--from", str(src)])

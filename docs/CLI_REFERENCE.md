@@ -26,7 +26,7 @@ make real calls to a running local model backend.
 | `new-project <id> <name> <schema>` | Create a local dataset project folder. |
 | `project-list [--root <dir>] [--rollup]` | List local dataset projects (via the optional SQLite index). `--rollup` adds each project's debt grade, computed against that project's own declared schema (so the grade knows which quality signals its shape supports); a project with no rows, or whose schema id no longer resolves, rolls up with a null grade. |
 | `project-index-rebuild [--root <dir>]` | Rebuild the optional SQLite project index from `project.json` files. |
-| `examples-append <project_dir> --from <rows.jsonl> [--schema <id>] [--skip-invalid]` | Validate rows against the project schema and atomically append them to `examples.jsonl` — the engine's sanctioned single writer. |
+| `examples-append <project_dir> --from <rows.jsonl> [--schema <id>] [--skip-invalid] [--json]` | Validate rows against the project schema and atomically append them to `examples.jsonl`, as the engine's sanctioned single writer. An invalid row refuses the whole append unless `--skip-invalid` is given, which appends only the valid rows. `--json` prints the result as JSON; with `--skip-invalid`, its `skipped` list holds every skipped row with its `row_number` (counting non-blank lines from 1) and its `issues` (the reasons). |
 | `import-commit <project_dir> --from <staging.jsonl> [--schema <id>] [--no-version]` | Commit a staging file's schema-valid rows into `examples.jsonl` (invalid rows reported, not dropped) and capture a version (trigger `import_commit`). |
 
 ## Quality & debt

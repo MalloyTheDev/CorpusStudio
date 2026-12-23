@@ -6,6 +6,7 @@ import {
   gateRun,
   importCommit,
   importPreview,
+  keepSkippedRows,
   listProjects,
   listSchemas,
   previewRows,
@@ -20,7 +21,9 @@ import {
   type ProjectList,
   type ProjectSummary,
   type QualityReport,
+  type RejectedRow,
 } from "../platform/dataStudio";
+import { RejectedRows } from "./RejectedRows";
 import { Card, Chip, type Tone } from "./ui";
 
 const GRADE_TONE: Record<string, Tone> = { A: "ok", B: "ok", C: "warn", D: "warn", F: "bad" };
@@ -37,6 +40,7 @@ export function DataStudio({ live }: { live: boolean }) {
   const [rows, setRows] = useState("");
   const [preview, setPreview] = useState<PreviewReport | null>(null);
   const [appended, setAppended] = useState<AppendResult | null>(null);
+  const [rejected, setRejected] = useState<RejectedRow[] | null>(null);
   const [newId, setNewId] = useState("");
   const [newName, setNewName] = useState("");
   const [newSchema, setNewSchema] = useState("instruction");
@@ -60,9 +64,10 @@ export function DataStudio({ live }: { live: boolean }) {
   }, []);
 
   const select = async (project: ProjectSummary): Promise<void> => {
+    // Clicking the open project again keeps its commit result: the rejected rows are still in the editor.
+    if (project.id !== selected?.id) setAppended(null);
     setSelected(project);
     setPreview(null);
-    setAppended(null);
     setImportPrev(null);
     setImportResult(null);
     setQualityReport(null);
@@ -103,9 +108,9 @@ export function DataStudio({ live }: { live: boolean }) {
     if (!selected) return;
     setBusy(true);
     setError(null);
-    setAppended(null);
     try {
       setPreview(await previewRows(selected.schema_id, rows));
+      if (rejected) setAppended(null); // otherwise its "added twice" warning still applies
     } catch (e) {
       setError(String(e));
     } finally {
@@ -115,12 +120,19 @@ export function DataStudio({ live }: { live: boolean }) {
 
   const onCommit = async (): Promise<void> => {
     if (!selected || !list) return;
+    const submitted = rows;
     setBusy(true);
     setError(null);
+    // Keep the reasons for rows still in the editor until this commit succeeds.
+    if (!appended?.skipped_invalid) setAppended(null);
     try {
-      setAppended(await appendRows(projectDir(list, selected), rows));
+      const result = await appendRows(projectDir(list, selected), submitted);
+      const kept = keepSkippedRows(submitted, result);
+      setAppended(result);
+      setRejected(kept);
       setPreview(null);
-      setRows("");
+      // Rows that were not saved stay in the editor; all of the text stays if we cannot tell which.
+      setRows(kept ? kept.map((row) => row.text).join("\n") : submitted);
       await loadDebt(selected, list);
     } catch (e) {
       setError(String(e));
@@ -296,6 +308,7 @@ export function DataStudio({ live }: { live: boolean }) {
                   className="cs-textarea"
                   rows={6}
                   value={rows}
+                  readOnly={busy}
                   placeholder={'{"instruction": "...", "output": "..."}'}
                   onChange={(e) => setRows(e.target.value)}
                 />
@@ -325,11 +338,14 @@ export function DataStudio({ live }: { live: boolean }) {
                   ))}
                 </div>
               ) : null}
-              {appended ? (
-                <p className="cs-note">
-                  Committed {appended.appended} row(s)
-                  {appended.skipped_invalid > 0 ? `, skipped ${appended.skipped_invalid} invalid` : ""}.
-                </p>
+              {appended && appended.skipped_invalid > 0 ? (
+                <RejectedRows
+                  committed={appended.appended}
+                  skipped={appended.skipped_invalid}
+                  rows={rejected}
+                />
+              ) : appended ? (
+                <p className="cs-note">Committed {appended.appended} row(s).</p>
               ) : null}
             </>
           ) : null}
