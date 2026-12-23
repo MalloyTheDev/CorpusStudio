@@ -124,6 +124,12 @@ markers = [
 where = ["."]
 include = ["corpus_studio*"]
 
+[tool.setuptools.package-data]
+# Built-in dataset schemas ship inside the wheel. Canonical copies remain at the
+# repository root (schemas/builtin/); the engine package holds identical files so a
+# non-editable install can load them through importlib.resources.
+"corpus_studio.schemas" = ["builtin/*.schema.json"]
+
 [tool.coverage.report]
 # Enforce a coverage floor when tests run under --cov (as CI does). Set a few points
 # below the current Windows level (~88.2%; Linux covers extra platform detection) so normal
