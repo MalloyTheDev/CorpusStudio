@@ -47,6 +47,8 @@ Heavy training deps are opt-in (`pip install -e '.[train]'`) and never imported 
 Optional accuracy extras: `[tokenizer]`, `[model-tokenizer]`, `[parquet]`. The web client:
 `cd apps/web && npm ci && npm run build`.
 
+Optional JSONL accelerator: `pip install -e '.[fast]'` adds orjson; without it the engine parses JSONL with stdlib `json`.
+
 ## The verify gate (run before you claim a change done)
 
 From `engine/` with the venv:
