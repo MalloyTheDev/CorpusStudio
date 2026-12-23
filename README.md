@@ -4,6 +4,8 @@
 
 [![Engine coverage](https://codecov.io/gh/MalloyTheDev/CorpusStudio/branch/main/graph/badge.svg)](https://codecov.io/gh/MalloyTheDev/CorpusStudio)
 
+**Status: pre-alpha.** Commands, file formats and APIs may change without notice, and there are no versioned releases yet.
+
 **Corpus Studio** is a local-first, hardware-aware AI engineering platform with a mature dataset
 studio at its center.
 
@@ -39,7 +41,7 @@ The single source of truth for what is implemented today is
 
 Corpus Studio covers the full local loop from authoring, through governed
 cleaning and gating, evaluation and model comparison, to launching and tracking
-a training run — its own opt-in first-party backend through the sealed Platform lifecycle, or your
+a training run: its own opt-in first-party backend through the sealed Platform lifecycle, or your
 installed external trainer:
 
 > **On "desktop" / "... tab" phrasings below:** these name surfaces of the WPF/Avalonia desktop
@@ -50,16 +52,16 @@ installed external trainer:
 - create projects from built-in schema templates with pre-filled examples
 - author and validate examples through the Python engine (required fields,
   types, list element types, enums, numeric bounds, nested object shapes,
-  chat message structure) with selectable issue navigation
+  chat message structure)
 - preview/import JSONL, CSV, and TSV with failed-row quarantine, review, and retry
 - full Unicode support end to end (CJK/Cyrillic/accented text round-trips
-  correctly between the desktop and engine)
+  correctly through the engine)
 
 **Clean & measure**
 - quality report: empty rows, exact + normalized duplicates, low-information
   rows, synthetic-pattern warnings with near-duplicate clustering,
   PII/secret detection (emails, SSNs, private keys, AWS/API keys, JWTs,
-  Luhn-valid cards — masked samples), token-length outliers, and
+  Luhn-valid cards, masked samples), token-length outliers, and
   category-imbalance warnings, with project-level quality history
 - leakage-checked train/validation/test splits (exact and near-duplicate rows
   shared across splits are reported before they inflate eval scores)
@@ -73,9 +75,8 @@ installed external trainer:
   and the latest evaluation
 - a graded **dataset debt** ledger: the quality signals normalized by dataset
   size, ranked by severity, and graded A–F so you know what to fix first
-  (secrets/PII are graded by presence — a single leaked key is critical), each
-  with a concrete remediation, surfaced in a desktop Debt tab whose grade
-  invalidates the moment the dataset changes. See [`docs/DEBT.md`](docs/DEBT.md)
+  (secrets/PII are graded by presence: a single leaked key is critical), each
+  with a concrete remediation, reported by the `dataset-debt` command. See [`docs/DEBT.md`](docs/DEBT.md)
 
 **Version & restore**
 - durable dataset version history: capture the dataset's identity at a moment in
@@ -84,7 +85,7 @@ installed external trainer:
   whether the current dataset still matches a version (matches / drifted /
   unreadable), and a live version card renders the lineage
 - compare two versions (added / removed / common rows) and **restore** a
-  version's exact rows. `examples.jsonl` now has a **single writer in the engine** —
+  version's exact rows. `examples.jsonl` now has a **single writer in the engine**:
   the `examples-append` command (#546); the WPF/Avalonia desktop that previously
   owned it was **removed** (#545). In-place restore (capture an undo point, atomically
   swap in the restored rows, refuse without a safe undo) now lives in the engine
@@ -103,14 +104,14 @@ installed external trainer:
 - chat conversation-structure gate for chat datasets (`chat-gate`, plus a
   Run Chat Gates button): flags assistant-first, missing/dangling turns,
   back-to-back roles, misplaced system messages, turn-count bounds, and empty
-  turns — advisory by default, escalatable to a block
+  turns, advisory by default, escalatable to a block
 
 **Evaluate & compare**
 - Evaluation Studio runs against local Ollama or OpenAI-compatible endpoints with
   health checks, model discovery, report history, two-report comparison,
   regression reruns, tag/failure/score-band summaries, failed-row edit loops,
   manual scoring, and saved failure filters. The default automatic score is
-  **keyword-overlap** recall — a lexical proxy, *not* a quality judgment; for a
+  **keyword-overlap** recall, a lexical proxy, *not* a quality judgment; for a
   real quality signal use the opt-in **LLM-judge** scorer (`eval-run --judge-model`,
   also selectable per suite case) or manual scoring
 - multi-model benchmark: run one dataset across several models and rank them,
@@ -120,13 +121,13 @@ installed external trainer:
   saved comparison reports
 - Evaluation Suites: named, reusable multi-case suites (dataset × model × metric)
   with a per-metric verdict and optional dataset-`version_id`-pinned cases, run from
-  the `suite-*` CLI or the desktop Suites tab. See
+  the `suite-*` CLI. See
   [`docs/EVALUATION_STUDIO.md`](docs/EVALUATION_STUDIO.md)
 - review-first AI Assist with a persistent accept/reject queue, saved
-  views, bulk triage with undo, and resumable rewrite batches — every AI
+  views, bulk triage with undo, and resumable rewrite batches. Every AI
   suggestion is review-required and never auto-accepted. AI-generated candidate
   rows are run through the dataset gate runner (schema/quality/PII) before review
-  and carry a `candidate_gate` verdict — a pre-review signal only: a clean gate is
+  and carry a `candidate_gate` verdict, a pre-review signal only: a clean gate is
   not approval, a block does not auto-reject, and provider policy is enforced
   before generation
 
@@ -146,11 +147,22 @@ installed external trainer:
   `train-check`, `train-merge`, and `model-fetch` remain supporting tools. The low-level `train-run`
   entry point is development-only: it refuses unless explicitly acknowledged and labels its result
   `UNSEALED_DIRECT_EXECUTION`, `NON_REPRODUCIBLE`, and `NO_PLATFORM_LINEAGE`
-- **offline DPO / preference planning** (`platform-plan --task-type preference --objective dpo_qlora
-  --dpo-beta … --dpo-label-smoothing … --max-prompt-length …`): a QLoRA-DPO plan is admitted at planning
-  and lowered into a sealed `ResolvedPreferenceExecutionConfiguration` (a byte-locked sibling of the SFT
-  seal), then refused at execution with a typed reason until the DPO worker wheel + a sealed run promote
-  it. The worker primitive reaches seq 4096 on a 12 GB card and is GPU-validated as correct (exploratory)
+- **offline DPO / preference** (`workload_verified`, executable; `platform-plan --task-type preference
+  --objective dpo_qlora --dpo-beta … --dpo-label-smoothing … --max-prompt-length …`): a QLoRA-DPO plan is
+  admitted at planning and lowered into a sealed `ResolvedPreferenceExecutionConfiguration` (a byte-locked
+  sibling of the SFT seal). `platform-run` routes it to the first-party `PreferenceRunner`, and the
+  supervisor independently reload-verifies the saved adapter before admitting the run's preference
+  evidence. The worker primitive reaches seq 4096 on a 12 GB card. The managed `platform-run
+  --subprocess` route (a DPO worker wheel + sealed env) is the deployment follow-up.
+- **pairwise reward model** (`reward_model`, `workload_verified`, executable): `platform-plan --task-type
+  reward --objective reward_model` seals a `ResolvedRewardExecutionConfiguration`, and `platform-run`
+  routes it to the first-party `RewardRunner`, which trains a QLoRA sequence-classification score head
+  under a Bradley-Terry pairwise loss. Promotion is gated on held-out pairwise ranking accuracy, not a
+  falling training loss.
+- **full-parameter SFT** (`dense_full_finetune`, `workload_verified`, executable): `platform-plan
+  --task-type sft --adapter-method full_finetune --export-format merged_safetensors` seals a full-model
+  configuration with all parameters trainable, and `platform-run` routes it to the first-party
+  `FullFinetuneRunner`, not the adapter SFT lane.
 - versioned `TraceRecord` artifacts preserve source rows, role context, reasoning/tool/final-answer
   boundaries, producer-policy evidence, validation, and separate human review. Generated candidates
   are pending by default; `trace-review` writes immutable successors and first-party trainer admission refuses
@@ -158,7 +170,7 @@ installed external trainer:
   [`docs/TRACE_RECORDS.md`](docs/TRACE_RECORDS.md))
 - in-app Platform plan/run integration in the Tauri/React client. (The removed WPF/Avalonia desktop
   (#545) also launched reviewed external trainers with live logs + a process-tree Stop; that UX
-  returns in the Tauri client. No UI head owns the first-party path — that is `platform-plan` ->
+  returns in the Tauri client. No UI head owns the first-party path; that is `platform-plan` ->
   `platform-run`, never a mutable-config bypass of Platform lineage
 - checkpoint tracking during and after runs, resume-from-latest for targets
   with a CLI resume flag, and before/after evaluation comparison against the
@@ -231,7 +243,7 @@ Every dataset example should be:
 CorpusStudio
 ├── engine/     # Python: dependency-light control-plane engine (CLI) + opt-in [train] worker
 ├── apps/
-│   └── web/        # Tauri 2 + React frontend — the UI (in progress)
+│   └── web/        # Tauri 2 + React frontend, the UI (in progress)
 ├── schemas/    # Built-in dataset schema definitions
 ├── docs/       # Documentation (indexed by docs/README.md)
 ├── research/   # Opt-in IEEE native-Linux research overlay (supporting track)
@@ -240,7 +252,6 @@ CorpusStudio
 ├── tools/      # Developer utilities
 ├── assets/     # Branding / static assets
 ├── data/       # Local project data, ignored by git
-├── output/     # Local run output, ignored by git
 └── exports/    # Exported datasets, ignored by git
 ```
 
@@ -258,16 +269,16 @@ the **Studio**, with **Problems** and **Output** panels docked at the bottom. Se
 
 ### Design system (Nocturne)
 
-The **Nocturne** design system — a quiet, dark-first look with a grouped workflow-phase sidebar
+The **Nocturne** design system, a quiet, dark-first look with a grouped workflow-phase sidebar
 (**Overview · Author · Measure · Evaluate · Train**), Phosphor iconography, and a contextual quality
-rail — is the framework-agnostic source of truth in [`docs/design/`](docs/design/) (tokens, icon set,
+rail, is the framework-agnostic source of truth in [`docs/design/`](docs/design/) (tokens, icon set,
 screen inventory). The removed WPF/Avalonia desktop prototype (#545) implemented it; the target
 **Tauri 2/React** frontend (`apps/web`) carries the same design forward.
 [`docs/WORKSPACE_SYSTEM.md`](docs/WORKSPACE_SYSTEM.md) describes the workspace behavior it specifies.
 
 ## Core Local Loop
 
-Build a local desktop app that supports:
+The core local loop covers:
 
 1. project creation
 2. built-in schema templates
@@ -282,7 +293,7 @@ Build a local desktop app that supports:
 
 The recommended stack is:
 
-- Tauri 2 + React frontend (`apps/web`) — the target UI (the earlier C# WPF/Avalonia desktop prototype was removed, #545)
+- Tauri 2 + React frontend (`apps/web`), the target UI (the earlier C# WPF/Avalonia desktop prototype was removed, #545)
 - Python dataset engine
 - file-backed project state, with an optional SQLite index for fast project listing
 - JSONL as the first export target
