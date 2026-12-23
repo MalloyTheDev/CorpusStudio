@@ -185,14 +185,21 @@ jobs:
         # The locked specs are the built-in recipes that install a pinned, hash-verified worker wheel
         # (the VERIFIED recipe and the sealed readiness recipes). The script writes one requirements
         # file per spec and does not modify environments.py, so the specs and recipe digests are
-        # unchanged. A range specifier (liger-kernel>=0.3.0) is written as the exact version pip
-        # resolves for it, because --no-deps requires exact pins.
+        # unchanged. The script fails unless exactly six spec files are produced, so a recipe that
+        # stops requiring a worker wheel cannot silently drop out of the audit.
+        #
+        # A range specifier (liger-kernel>=0.3.0) is written as the exact version pip resolves for it,
+        # because --no-deps requires exact pins. It is therefore audited at whatever resolves on the
+        # day the job runs, not necessarily the version a sealed environment installed; the script
+        # prints each such requirement as a warning.
+        #
+        # A local version suffix (+cu128 in torch==2.11.0+cu128) is stripped, because pip-audit skips
+        # a pin it cannot find on PyPI without auditing it. The script lists each stripped pin.
         run: python scripts/export_environment_pins.py "$RUNNER_TEMP/environment-pins"
       - name: Audit each locked environment spec for known vulnerabilities
         # --no-deps --disable-pip audits exactly the pinned lines, without resolving or installing the
-        # dependency tree, so the findings are about the versions the spec declares. torch is pinned
-        # to a CUDA local version (2.11.0+cu128) that is not on PyPI, so pip-audit lists it as
-        # skipped; --strict is deliberately not used, because that skip would fail the job on its own.
+        # dependency tree, so the findings are about the versions the spec declares. The local version
+        # suffix of torch==2.11.0+cu128 is stripped by the extraction step, so torch 2.11.0 is audited.
         #
         # Same transient-error handling as the other pip-audit jobs: retry ONLY a PyPI ServiceError,
         # so a real finding fails on the first attempt. Every spec is audited even after one fails,
