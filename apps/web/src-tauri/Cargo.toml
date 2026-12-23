@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Corpus Studio — Tauri 2 desktop shell over the platform contracts"
 authors = ["Corpus Studio"]
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.92"
 
 [lib]
 name = "corpus_studio_web_lib"
