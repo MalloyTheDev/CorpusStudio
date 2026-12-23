@@ -4226,6 +4226,184 @@ def evaluate_rollout_kl(  # pragma: no cover - generation + optional training-st
     return max_kl
 
 
+class SealedLaneDataRefusal(TrainerError):
+    """The sealed data policy refused a DPO, reward, or rollout dataset during pre-weight preflight.
+
+    policy_refusal is True only when the sealed no-truncation policy itself refused (over-length
+    pair or prompt), where --allow-truncation could admit it. Structural or formatter failures set
+    policy_refusal=False so remediation never suggests truncation.
+    """
+
+    def __init__(self, message: str, *, policy_refusal: bool = False) -> None:
+        super().__init__(message)
+        self.policy_refusal = policy_refusal
+
+
+@dataclass(frozen=True)
+class SealedLaneTokenCoverage:
+    """Structured token-coverage record for DPO, reward, and rollout pre-weight preflights."""
+
+    configuration_hash: str
+    truncation_permitted: bool
+    sealed_rows: int
+    unrenderable_rows: int
+    ledger: TokenCoverageLedger
+
+    def evidence(self) -> dict[str, Any]:
+        from corpus_studio.platform.execution_config import canonical_sha256  # noqa: PLC0415
+
+        ledger = self.ledger.model_dump(mode="json")
+        return {
+            "execution_configuration_hash": self.configuration_hash,
+            "truncation_policy": "allow" if self.truncation_permitted else "refuse",
+            "sealed_rows": self.sealed_rows,
+            "unrenderable_rows": self.unrenderable_rows,
+            "ledger": ledger,
+            "ledger_sha256": canonical_sha256(ledger),
+        }
+
+    def summary(self) -> str:
+        evidence = self.evidence()
+        ledger = self.ledger
+        return (
+            f"token coverage for execution {self.configuration_hash}: "
+            f"policy={evidence['truncation_policy']} rows={self.sealed_rows} "
+            f"examples={ledger.n_examples} seq_len={ledger.seq_len} "
+            f"input_tokens={ledger.input_tokens_total} retained_tokens={ledger.retained_tokens} "
+            f"dropped_tokens={ledger.dropped_tokens} supervised_dropped={ledger.supervised_dropped} "
+            f"severed_examples={ledger.boundary_severances} "
+            f"unrenderable_rows={self.unrenderable_rows} ledger_sha256={evidence['ledger_sha256']}"
+        )
+
+
+def preflight_preference_dataset(
+    pairs: Sequence[Mapping[str, str]],
+    *,
+    tokenizer: Any,
+    max_length: int,
+    max_prompt_length: int | None,
+    truncation_allowed: bool,
+    configuration_hash: str,
+    stage_callback: StageCallback | None = None,
+) -> SealedLaneTokenCoverage:
+    """Torch-free pre-weight preflight for DPO and reward preference pairs (train + held-out)."""
+
+    def _stage(name: str, message: str) -> None:
+        if stage_callback is not None:
+            stage_callback(name, message)
+
+    _stage("dataset_formatting", f"checking {len(pairs)} preference pairs for structural defects")
+    try:
+        refuse_degenerate_preference_pairs(pairs)
+    except TrainerError as exc:
+        raise SealedLaneDataRefusal(str(exc), policy_refusal=False) from exc
+
+    _stage("truncation_analysis", f"tokenizing {len(pairs)} preference pairs for coverage preflight")
+    try:
+        lengths = [
+            PreferencePairTokens(
+                prompt_tokens=len(tokenizer(pair["prompt"], add_special_tokens=False)["input_ids"]),
+                chosen_response_tokens=(
+                    len(tokenizer(pair["chosen"], add_special_tokens=False)["input_ids"]) + 1
+                ),
+                rejected_response_tokens=(
+                    len(tokenizer(pair["rejected"], add_special_tokens=False)["input_ids"]) + 1
+                ),
+            )
+            for pair in pairs
+        ]
+    except Exception as exc:  # noqa: BLE001 - normalize third-party tokenizer failures
+        raise SealedLaneDataRefusal(
+            f"preference tokenization failed during preflight: {exc}", policy_refusal=False
+        ) from exc
+
+    if max_prompt_length is not None:
+        over = [i for i, length in enumerate(lengths) if length.prompt_tokens > max_prompt_length]
+        if over and not truncation_allowed:
+            raise SealedLaneDataRefusal(
+                f"{len(over)} pair(s) exceed the sealed max_prompt_length={max_prompt_length} "
+                f"(first at index {over[0]}); the prompt would be cut - split or re-encode the "
+                "data, or seal a lossy policy.",
+                policy_refusal=True,
+            )
+    try:
+        ledger = refuse_preference_truncation(
+            lengths, max_length, truncation_allowed=truncation_allowed
+        )
+    except TrainerError as exc:
+        raise SealedLaneDataRefusal(str(exc), policy_refusal=True) from exc
+
+    return SealedLaneTokenCoverage(
+        configuration_hash=configuration_hash,
+        truncation_permitted=truncation_allowed,
+        sealed_rows=len(pairs),
+        unrenderable_rows=0,
+        ledger=ledger,
+    )
+
+
+def preflight_rollout_prompts(
+    prompts: Sequence[str],
+    *,
+    tokenizer: Any,
+    max_prompt_length: int,
+    truncation_allowed: bool,
+    configuration_hash: str,
+    stage_callback: StageCallback | None = None,
+) -> SealedLaneTokenCoverage:
+    """Torch-free pre-weight preflight for on-policy RL rollout prompts (train + held-out)."""
+
+    def _stage(name: str, message: str) -> None:
+        if stage_callback is not None:
+            stage_callback(name, message)
+
+    _stage("truncation_analysis", f"tokenizing {len(prompts)} rollout prompts for coverage preflight")
+    spans: list[ExampleTokenSpan] = []
+    over: list[tuple[int, int]] = []
+    try:
+        for index, prompt in enumerate(prompts):
+            ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]
+            n = len(ids)
+            if n == 0:
+                raise SealedLaneDataRefusal(
+                    f"rollout prompt at index {index} tokenized to zero tokens",
+                    policy_refusal=False,
+                )
+            dropped = max(0, n - max_prompt_length)
+            if dropped > 0:
+                over.append((index, n))
+            spans.append(
+                ExampleTokenSpan(
+                    total_tokens=n,
+                    supervised_tokens=n,
+                    dropped_supervised_tokens=dropped,
+                )
+            )
+    except SealedLaneDataRefusal:
+        raise
+    except Exception as exc:  # noqa: BLE001 - normalize third-party tokenizer failures
+        raise SealedLaneDataRefusal(
+            f"rollout prompt tokenization failed during preflight: {exc}", policy_refusal=False
+        ) from exc
+
+    if over and not truncation_allowed:
+        first_idx, first_len = over[0]
+        raise SealedLaneDataRefusal(
+            f"{len(over)} rollout prompt(s) exceed the sealed max_prompt_length={max_prompt_length} "
+            f"(first at index {first_idx} with {first_len} tokens); shorten the prompts, raise the "
+            "sealed prompt budget, or seal a lossy policy.",
+            policy_refusal=True,
+        )
+    ledger = compute_token_coverage(spans, max_prompt_length)
+    return SealedLaneTokenCoverage(
+        configuration_hash=configuration_hash,
+        truncation_permitted=truncation_allowed,
+        sealed_rows=len(prompts),
+        unrenderable_rows=0,
+        ledger=ledger,
+    )
+
+
 class SftDataPolicyRefusal(TrainerError):
     """The sealed no-truncation policy refused the SFT dataset: a row renders to nothing, or a row drops
     supervised tokens past the sealed sequence length. Only different data, a longer sealed sequence, or

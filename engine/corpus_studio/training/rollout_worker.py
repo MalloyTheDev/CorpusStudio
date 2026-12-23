@@ -77,6 +77,7 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
     dataset: VerifiedDataset,
     output_dir: str | None = None,
     stage_callback: StageFn | None = None,
+    coverage_callback: Callable[[Any], None] | None = None,
 ) -> RolloutRunResult:
     """Load the sealed nf4 policy (+ LoRA) and the provenance-bound served reward model, format the sealed
     chat prompts, hold out a deterministic seeded split, train via ``run_rollout_training`` (GRPO), assemble
@@ -148,6 +149,7 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
         verify_sealed_adapter_precision,
     )
     from corpus_studio.training.trainer import (  # noqa: PLC0415
+        SealedLaneDataRefusal,
         TrainerError,
         _score_reward_branch,
         _seqcls_backbone_and_score_head,
@@ -158,6 +160,7 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
         evaluate_rollout_reward,
         expected_saved_adapter_config_sha256,
         format_rollout_prompt,
+        preflight_rollout_prompts,
         reward_heldout_split,
         run_rollout_training,
     )
@@ -190,10 +193,21 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
     # Format each prompt through the SEALED rollout formatter (format_rollout_prompt, whose source is hashed
     # into experience.formatter_sha256) - never an inline copy - so the prompt bytes match the seal and the
     # run is reproducible from its sealed configuration.
+    _stage("dataset_formatting", f"formatting {len(rows)} sealed rollout prompts")
     try:
         prompts = [format_rollout_prompt(row, tokenizer) for row in rows]
     except TrainerError as exc:
-        raise RolloutWorkerError(str(exc)) from exc
+        raise SealedLaneDataRefusal(str(exc), policy_refusal=False) from exc
+    coverage = preflight_rollout_prompts(
+        prompts,
+        tokenizer=tokenizer,
+        max_prompt_length=max_prompt_length,
+        truncation_allowed=view.truncation_allowed,
+        configuration_hash=execution.configuration_hash,
+        stage_callback=_stage,
+    )
+    if coverage_callback is not None:
+        coverage_callback(coverage)
     try:
         train_idx, heldout_idx = reward_heldout_split(len(prompts), data_seed=execution.data_seed)
     except TrainerError as exc:

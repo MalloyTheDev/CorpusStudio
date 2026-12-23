@@ -21,6 +21,7 @@ a GPU run). Only the small pure helpers are base-gate tested."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -77,6 +78,7 @@ def run_preference(  # pragma: no cover - optional training-stack integration; p
     dataset: VerifiedDataset,
     output_dir: str | None = None,
     stage_callback: StageFn | None = None,
+    coverage_callback: Callable[[Any], None] | None = None,
 ) -> PreferenceRunResult:
     """Load the sealed nf4 base + LoRA adapter, tokenize the sealed preference pairs, train via
     ``run_dpo_training``, assemble the formal execution evidence, save the adapter, and seal the proposed
@@ -145,12 +147,14 @@ def run_preference(  # pragma: no cover - optional training-stack integration; p
         verify_sealed_adapter_precision,
     )
     from corpus_studio.training.trainer import (  # noqa: PLC0415
+        SealedLaneDataRefusal,
         TrainerError,
         capture_adapter_export_state,
         capture_trainable_state,
         enforced_attention_training_kernel,
         expected_saved_adapter_config_sha256,
         format_preference_pair,
+        preflight_preference_dataset,
         run_dpo_training,
     )
 
@@ -168,7 +172,23 @@ def run_preference(  # pragma: no cover - optional training-stack integration; p
     tokenizer = load_sealed_tokenizer(AutoTokenizer, view, stage=_stage)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
-    pairs = [format_preference_pair(row, tokenizer) for row in rows]
+    _stage("dataset_formatting", f"formatting {len(rows)} sealed preference pairs")
+    try:
+        pairs = [format_preference_pair(row, tokenizer) for row in rows]
+    except TrainerError as exc:
+        raise SealedLaneDataRefusal(str(exc), policy_refusal=False) from exc
+    effective_seq_len = min(execution.sequence.max_sequence_len, execution.data.max_length)
+    coverage = preflight_preference_dataset(
+        pairs,
+        tokenizer=tokenizer,
+        max_length=effective_seq_len,
+        max_prompt_length=execution.data.max_prompt_length,
+        truncation_allowed=view.truncation_allowed,
+        configuration_hash=execution.configuration_hash,
+        stage_callback=_stage,
+    )
+    if coverage_callback is not None:
+        coverage_callback(coverage)
 
     # --- model: nf4 base + LoRA adapter from the sealed adapter spec (bias-free reference; frozen head) ---
     # Every sealed loader field is lowered by the shared SFT helpers (revision, safetensors-only, nf4 with
@@ -240,7 +260,7 @@ def run_preference(  # pragma: no cover - optional training-stack integration; p
                 model,
                 tokenizer,
                 pairs,
-                seq_len=execution.sequence.max_sequence_len,
+                seq_len=effective_seq_len,
                 chunk_size=execution.preference.sequence_chunk_size,
                 beta=execution.preference.beta,
                 label_smoothing=execution.preference.label_smoothing,

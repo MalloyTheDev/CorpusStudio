@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 import types
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -76,6 +76,7 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
     dataset: VerifiedDataset,
     output_dir: str | None = None,
     stage_callback: StageFn | None = None,
+    coverage_callback: Callable[[Any], None] | None = None,
 ) -> RewardRunResult:
     """Load the sealed nf4 SEQ_CLS base + LoRA score head, tokenize the sealed preference pairs, hold out a
     deterministic seeded ranking-eval split, train via ``run_reward_training``, assemble the formal
@@ -144,6 +145,7 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
         verify_sealed_adapter_precision,
     )
     from corpus_studio.training.trainer import (  # noqa: PLC0415
+        SealedLaneDataRefusal,
         TrainerError,
         capture_adapter_export_state,
         capture_trainable_state,
@@ -151,6 +153,7 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
         evaluate_reward_accuracy,
         expected_saved_adapter_config_sha256,
         format_preference_pair,
+        preflight_preference_dataset,
         reward_heldout_split,
         run_reward_training,
     )
@@ -169,7 +172,23 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
     tokenizer = load_sealed_tokenizer(AutoTokenizer, view, stage=_stage)
     if tokenizer.pad_token_id is None:
         tokenizer.pad_token = tokenizer.eos_token
-    pairs = [format_preference_pair(row, tokenizer) for row in rows]
+    _stage("dataset_formatting", f"formatting {len(rows)} sealed reward preference pairs")
+    try:
+        pairs = [format_preference_pair(row, tokenizer) for row in rows]
+    except TrainerError as exc:
+        raise SealedLaneDataRefusal(str(exc), policy_refusal=False) from exc
+    effective_seq_len = min(execution.sequence.max_sequence_len, execution.data.max_length)
+    coverage = preflight_preference_dataset(
+        pairs,
+        tokenizer=tokenizer,
+        max_length=effective_seq_len,
+        max_prompt_length=execution.data.max_prompt_length,
+        truncation_allowed=view.truncation_allowed,
+        configuration_hash=execution.configuration_hash,
+        stage_callback=_stage,
+    )
+    if coverage_callback is not None:
+        coverage_callback(coverage)
 
     # A reward model's promotion gate is HELD-OUT pairwise ranking accuracy: carve a reproducible held-out
     # ranking set from the sealed pairs, seeded by the sealed data_seed (the count is recorded as evidence,
@@ -249,7 +268,7 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
                 model,
                 tokenizer,
                 train_pairs,
-                seq_len=execution.sequence.max_sequence_len,
+                seq_len=effective_seq_len,
                 margin=execution.reward.margin,
                 learning_rate=opt.learning_rate,
                 max_steps=max_steps,
@@ -307,7 +326,7 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
                 model,
                 tokenizer,
                 heldout_pairs,
-                seq_len=execution.sequence.max_sequence_len,
+                seq_len=effective_seq_len,
                 max_prompt_length=execution.data.max_prompt_length,
                 truncation_allowed=view.truncation_allowed,
             )

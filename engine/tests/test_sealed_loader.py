@@ -655,6 +655,9 @@ def test_run_preference_loads_the_pinned_identities_and_trains_under_the_sealed_
     assert stages.names == [
         "tokenizer_load",
         "tokenizer_load",
+        "dataset_formatting",
+        "dataset_formatting",
+        "truncation_analysis",
         "attention_policy_applied",
         "attention_policy_applied",
         "model_load",

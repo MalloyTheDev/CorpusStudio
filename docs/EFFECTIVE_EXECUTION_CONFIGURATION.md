@@ -322,14 +322,31 @@ sealed_rows, unrenderable_rows, ledger, ledger_sha256}`. Like the other stage pa
 to the parent and persisted in `RunEvents.jsonl`. For a fixed seal and worker the counts are
 deterministic.
 
+DPO, reward, and on-policy RL refuse over-length data before the model loads (#937). Each worker runs a
+torch-free preflight after the pinned tokenizer loads and the rows are formatted, and before the SDPA
+kernel probe or any model `from_pretrained`. DPO and reward run `trainer.preflight_preference_dataset`
+over every formatted pair, train and held-out alike. It refuses structurally degenerate pairs, refuses a
+prompt longer than the sealed `data.max_prompt_length`, and measures either branch of each pair against
+`min(sequence.max_sequence_len, data.max_length)`, which is also the length the training primitive (and
+the reward held-out evaluation) then uses. On-policy RL runs `trainer.preflight_rollout_prompts` over
+every formatted prompt, including prompts no step samples, against `experience.max_prompt_length`.
+Truncation is permitted only when the sealed policy permits it (`data.truncation_policy` of `allow` and
+`sequence.truncation_allowed`); otherwise an over-length pair or prompt refuses the run.
+
+A refusal in these preflights is `trainer.SealedLaneDataRefusal`. The DPO, reward, and on-policy RL
+runners classify it as `UNSUPPORTED_CONFIGURATION` at the preflight stage the run reached
+(`dataset_formatting` or `truncation_analysis`), never as `UPDATE_FAILURE`. As on the SFT lanes, the
+remediation names `--allow-truncation` only when the no-truncation policy itself refused; a formatting,
+tokenization, structural, or empty-prompt failure names no truncation policy. On the runner path the
+coverage is recorded before the model loads as a `truncation_analysis` stage event whose payload is
+`{execution_configuration_hash, truncation_policy, sealed_rows, unrenderable_rows, ledger,
+ledger_sha256}`, the same shape as the full-parameter SFT coverage.
+
 Not yet covered:
 
 - The typed success evidence does not carry the coverage record.
 - The full-parameter lane does not yet verify the sealed formatter identity at execution. It formats
   with the worker's `format_example_text`.
-- DPO and reward measure truncation only after their models load, and they key it off
-  `sequence.truncation_allowed`. On-policy RL refuses an over-length prompt only when it samples that
-  prompt.
 - Instruction rows get no appended EOS in either SFT lane's preflight. Whether the pinned TRL version
   appends one to adapter SFT rows is unverified.
 
