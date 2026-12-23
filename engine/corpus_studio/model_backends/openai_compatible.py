@@ -117,6 +117,34 @@ class OpenAICompatibleBackend:
         return call_with_retry(_do, retry_policy or self._retry_policy, sleep=self._sleep)
 
 
+def _openai_content_text(value: Any) -> str | None:
+    """Normalize message content to text.
+
+    A string is returned as-is, including empty string so the caller can fall
+    back to choice.text. A list of parts contributes the text of parts whose
+    type is ``text`` or that carry a ``text`` field; non-text parts are ignored.
+    ``None`` means the value was absent. Any other shape is unexpected.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        parts: list[str] = []
+        for part in value:
+            if isinstance(part, str):
+                parts.append(part)
+                continue
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text" or "text" in part:
+                text = part.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+    raise ValueError("openai-compatible content is not text")
+
+
 def _openai_choice_text(payload: dict[str, Any]) -> str:
     """Return the first choice's text, or raise ValueError on an unexpected shape."""
     choices = payload.get("choices")
@@ -129,16 +157,19 @@ def _openai_choice_text(payload: dict[str, Any]) -> str:
         message = choice.get("message")
         if not isinstance(message, dict):
             raise ValueError("openai-compatible message is not an object")
-        text = message.get("content")
-        if text is None:
+        text = _openai_content_text(message.get("content"))
+        if not text:
             text = choice.get("text")
     else:
         text = choice.get("text")
-    if text is None:
+    if text is None or text == "":
         return ""
-    if not isinstance(text, str):
+    if isinstance(text, str):
+        return text
+    coerced = _openai_content_text(text)
+    if coerced is None:
         raise ValueError("openai-compatible content is not text")
-    return text
+    return coerced
 
 
 def _join_url(base_url: str, path: str) -> str:
