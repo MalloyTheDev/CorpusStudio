@@ -160,3 +160,85 @@ jobs:
           done
           echo "::error::pip-audit could not reach PyPI after 3 attempts."
           exit 1
+
+  environment-pins:
+    name: Environment pin audit (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Do NOT leave the job token in .git/config: this job checks out
+          # and RUNS repository code, including from an unreviewed branch.
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install pip-audit and the engine's runtime dependencies
+        # The extraction script imports the built-in recipes from the source tree, which needs only
+        # pydantic. Install the engine's runtime dependencies with the SAME pinned pydantic CI uses
+        # (engine/constraints.txt). The locked environment specs themselves are never installed.
+        run: |
+          python -m pip install --upgrade pip setuptools "pip-audit==2.10.1"
+          cd engine
+          pip install . -c constraints.txt
+      - name: Extract the pinned requirements of the locked environment specs
+        # The locked specs are the built-in recipes that install a pinned, hash-verified worker wheel
+        # (the VERIFIED recipe and the sealed readiness recipes). The script writes one requirements
+        # file per spec and does not modify environments.py, so the specs and recipe digests are
+        # unchanged. The script fails unless exactly six spec files are produced, so a recipe that
+        # stops requiring a worker wheel cannot silently drop out of the audit.
+        #
+        # A range specifier (liger-kernel>=0.3.0) is written as the exact version pip resolves for it,
+        # because --no-deps requires exact pins. It is therefore audited at whatever resolves on the
+        # day the job runs, not necessarily the version a sealed environment installed; the script
+        # prints each such requirement as a warning.
+        #
+        # A local version suffix (+cu128 in torch==2.11.0+cu128) is stripped, because pip-audit skips
+        # a pin it cannot find on PyPI without auditing it. The script lists each stripped pin.
+        run: python scripts/export_environment_pins.py "$RUNNER_TEMP/environment-pins"
+      - name: Audit each locked environment spec for known vulnerabilities
+        # --no-deps --disable-pip audits exactly the pinned lines, without resolving or installing the
+        # dependency tree, so the findings are about the versions the spec declares. The local version
+        # suffix of torch==2.11.0+cu128 is stripped by the extraction step, so torch 2.11.0 is audited.
+        #
+        # Same transient-error handling as the other pip-audit jobs: retry ONLY a PyPI ServiceError,
+        # so a real finding fails on the first attempt. Every spec is audited even after one fails,
+        # and the job fails if any spec has a finding.
+        #
+        # No ignores. While the orjson advisories tracked in #1001 are open, this job is expected to
+        # be red on orjson==3.11.9.
+        run: |
+          set -o pipefail
+          status=0
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/environment-pins/*.txt)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::no locked environment specs were extracted."
+            exit 1
+          fi
+          for req in "${files[@]}"; do
+            name="$(basename "$req" .txt)"
+            echo "::group::${name}"
+            passed=0
+            for attempt in 1 2 3; do
+              if pip-audit --desc --no-deps --disable-pip -r "$req" 2>&1 | tee audit.log; then
+                passed=1
+                break
+              fi
+              if ! grep -q "ServiceError" audit.log; then
+                echo "::error::pip-audit reported findings for ${name}; not a transient service error."
+                break
+              fi
+              if [ "${attempt}" -lt 3 ]; then
+                echo "::warning::PyPI service error on attempt ${attempt}/3 for ${name}; retrying."
+                sleep $((attempt * 15))
+              else
+                echo "::error::pip-audit could not reach PyPI after 3 attempts for ${name}."
+              fi
+            done
+            if [ "${passed}" -ne 1 ]; then
+              status=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "${status}"
