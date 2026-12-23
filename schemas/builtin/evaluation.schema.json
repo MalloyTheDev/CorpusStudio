@@ -2,7 +2,7 @@
   "id": "evaluation",
   "name": "Evaluation Dataset",
   "version": "0.1.0",
-  "description": "Held-out test items for the Evaluation Lab: an id, a prompt, the expected answer, and an optional rubric and category.",
+  "description": "Held-out test items for the Evaluation Studio: an id, a prompt, the expected answer, and an optional rubric and category.",
   "fields": [
     {
       "name": "id",
