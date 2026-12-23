@@ -3620,6 +3620,7 @@ def examples_append(
     """
 
     from corpus_studio.storage.examples_writer import (
+        ExamplesDecodeError,
         ExamplesLockedError,
         append_examples,
         examples_path,
@@ -3665,7 +3666,7 @@ def examples_append(
 
     try:
         appended = append_examples(project_dir, valid_rows) if valid_rows else 0
-    except ExamplesLockedError as exc:
+    except (ExamplesDecodeError, ExamplesLockedError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
 
@@ -4180,6 +4181,7 @@ def import_commit(
     """
 
     from corpus_studio.storage.examples_writer import (
+        ExamplesDecodeError,
         ExamplesLockedError,
         append_examples_locked,
         examples_path,
@@ -4248,7 +4250,7 @@ def import_commit(
                             store_rows=True,
                         )
                         version_id = record.version_id
-        except ExamplesLockedError as exc:
+        except (ExamplesDecodeError, ExamplesLockedError) as exc:
             typer.echo(str(exc), err=True)
             raise typer.Exit(code=1) from exc
         except VersionStoreLockError as exc:
