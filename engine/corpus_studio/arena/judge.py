@@ -65,21 +65,23 @@ def parse_judgment(prompt_id: str, candidates: dict[str, str], text: str) -> Are
     raw = data.get("scores")
     raw_scores = raw if isinstance(raw, dict) else {}
     scores: dict[str, float] = {}
+    dropped_nonfinite: set[str] = set()
     for model in candidates:
         value = raw_scores.get(model)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             numeric = float(value)
             if math.isfinite(numeric):
                 scores[model] = max(0.0, min(100.0, numeric))
+            else:
+                dropped_nonfinite.add(model)
 
     winner = data.get("winner")
-    if (
-        not isinstance(winner, str)
-        or winner not in candidates
-        or winner not in scores
-    ):
-        # Fall back to the highest finite score when the winner is missing,
-        # unknown, or has a non-finite score that was dropped.
+    if not isinstance(winner, str) or winner not in candidates:
+        # Fall back to the highest score when the winner is missing/invalid.
+        winner = max(scores, key=lambda model: scores[model]) if scores else ""
+    elif winner in dropped_nonfinite:
+        # Only a present non-finite score invalidates a named winner. A missing,
+        # non-numeric, or bool score leaves the named winner in place.
         winner = max(scores, key=lambda model: scores[model]) if scores else ""
 
     rationale = data.get("rationale")
