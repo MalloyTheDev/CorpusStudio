@@ -20,8 +20,10 @@ Linux RTX 5070 has passing evidence for the bounded forced-flash readiness tuple
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from importlib import metadata as importlib_metadata
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -78,6 +80,68 @@ ProbeFn = Callable[[EnvironmentProfile], ProbeOutcome]
 
 def _max_cc_major(profile: EnvironmentProfile) -> int:
     return max((g.compute_capability_major or 0 for g in profile.gpus), default=0)
+
+
+# torch 2.13.0+cu129 (the backend-corpus-studio-v2 recipe) bundles the CUDA 12.9 runtime, whose
+# CUDA 12.9 release notes list NVIDIA Linux driver >= 575.51.03 (Table 3). On an older driver the
+# CUDA probes would fail with a driver error from inside torch, so they report this instead, before
+# importing torch. Only an installed +cu129 torch build triggers the check.
+_CU129_TORCH_SUFFIX = "+cu129"
+_CU129_MIN_LINUX_DRIVER = (575, 51, 3)
+_CU129_MIN_LINUX_DRIVER_TEXT = "575.51.03"
+_DRIVER_QUERY_TIMEOUT_SECONDS = 10
+
+
+def _installed_torch_build() -> str | None:
+    """The installed torch distribution version, without importing torch."""
+    try:
+        return importlib_metadata.version("torch")
+    except Exception:  # noqa: BLE001 - torch absent or unreadable metadata: no cu129 check applies.
+        return None
+
+
+def _nvidia_driver_version() -> str | None:
+    """The NVIDIA driver version reported by nvidia-smi, or None when it cannot be read."""
+    try:
+        completed = subprocess.run(
+            ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            timeout=_DRIVER_QUERY_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    first = completed.stdout.strip().splitlines()
+    return first[0].strip() if first and first[0].strip() else None
+
+
+def _driver_release(version: str) -> tuple[int, ...] | None:
+    parts = version.strip().split(".")
+    if not parts or not all(part.isdigit() for part in parts):
+        return None
+    return tuple(int(part) for part in parts)
+
+
+def _cu129_driver_problem() -> str | None:
+    """A clear message when the installed torch is a +cu129 build and the NVIDIA driver is older
+    than 575.51.03; None when the check does not apply or the driver is new enough."""
+    build = _installed_torch_build()
+    if build is None or not build.endswith(_CU129_TORCH_SUFFIX):
+        return None
+    driver = _nvidia_driver_version()
+    if driver is None:
+        return None
+    release = _driver_release(driver)
+    if release is None or release >= _CU129_MIN_LINUX_DRIVER:
+        return None
+    minimum = _CU129_MIN_LINUX_DRIVER_TEXT
+    return (
+        f"NVIDIA driver {driver} is older than {minimum}, the minimum for torch {build} "
+        "(CUDA 12.9 runtime); update the NVIDIA driver before running GPU probes"
+    )
 
 
 # --- built-in probes ------------------------------------------------------------------------------
@@ -1700,10 +1764,13 @@ def run_capability_probes(
         "parallelism": set(),
         "communication_backend": set(),
     }
+    driver_problem = _cu129_driver_problem()
     for name in names:
         fn = reg.get(name)
         if fn is None:
             outcome = ProbeOutcome(_TX.UNSUPPORTED_CONFIGURATION, f"unknown probe '{name}'")
+        elif driver_problem is not None:
+            outcome = ProbeOutcome(_TX.ENVIRONMENT_FAILURE, driver_problem)
         else:
             try:
                 outcome = fn(profile)

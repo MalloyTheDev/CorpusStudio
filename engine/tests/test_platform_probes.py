@@ -408,3 +408,121 @@ def test_precision_ladder_probes_are_registered_and_degrade_cleanly():
     for name in ladder:
         assert outcomes[name] == FailureTaxonomy.ENVIRONMENT_FAILURE
     assert "torch" not in sys.modules
+
+
+# ---- CUDA 12.9 (torch +cu129) driver floor -----------------------------------
+
+
+def _passing_registry(calls: list[str]) -> dict:
+    def _ok(profile):
+        calls.append("ran")
+        return ProbeOutcome(FailureTaxonomy.PASS, "ok")
+
+    return {"cuda_available": _ok}
+
+
+@pytest.mark.parametrize("driver", ["570.124.06", "575.51.02", "550.54.14"])
+def test_cu129_torch_on_an_old_driver_fails_probes_with_a_clear_message(monkeypatch, driver):
+    from corpus_studio.platform import probes
+
+    monkeypatch.setattr(probes, "_installed_torch_build", lambda: "2.13.0+cu129")
+    monkeypatch.setattr(probes, "_nvidia_driver_version", lambda: driver)
+    calls: list[str] = []
+    report = run_capability_probes(
+        _profile(), probes=["cuda_available"], registry=_passing_registry(calls)
+    )
+    assert calls == []  # the probe body never ran, so torch was never imported
+    (result,) = report.probe_results
+    assert result.outcome == FailureTaxonomy.ENVIRONMENT_FAILURE
+    assert f"NVIDIA driver {driver} is older than 575.51.03" in (result.detail or "")
+    assert "torch 2.13.0+cu129" in (result.detail or "")
+
+
+@pytest.mark.parametrize("driver", ["575.51.03", "580.65.06", "595.71.05"])
+def test_cu129_torch_on_a_new_enough_driver_runs_probes(monkeypatch, driver):
+    from corpus_studio.platform import probes
+
+    monkeypatch.setattr(probes, "_installed_torch_build", lambda: "2.13.0+cu129")
+    monkeypatch.setattr(probes, "_nvidia_driver_version", lambda: driver)
+    calls: list[str] = []
+    report = run_capability_probes(
+        _profile(), probes=["cuda_available"], registry=_passing_registry(calls)
+    )
+    assert calls == ["ran"]
+    assert report.probe_results[0].outcome == FailureTaxonomy.PASS
+
+
+@pytest.mark.parametrize(
+    ("build", "driver"),
+    [
+        ("2.11.0+cu128", "550.54.14"),  # existing sealed stack: check does not apply
+        (None, "550.54.14"),  # torch not installed
+        ("2.13.0+cu129", None),  # driver unreadable: leave the existing probe behaviour
+        ("2.13.0+cu129", "not-a-version"),
+    ],
+)
+def test_driver_floor_does_not_apply_outside_cu129_or_without_a_readable_driver(
+    monkeypatch, build, driver
+):
+    from corpus_studio.platform import probes
+
+    monkeypatch.setattr(probes, "_installed_torch_build", lambda: build)
+    monkeypatch.setattr(probes, "_nvidia_driver_version", lambda: driver)
+    calls: list[str] = []
+    report = run_capability_probes(
+        _profile(), probes=["cuda_available"], registry=_passing_registry(calls)
+    )
+    assert calls == ["ran"]
+    assert report.probe_results[0].outcome == FailureTaxonomy.PASS
+
+
+def test_driver_floor_reports_unknown_probes_as_unknown(monkeypatch):
+    from corpus_studio.platform import probes
+
+    monkeypatch.setattr(probes, "_installed_torch_build", lambda: "2.13.0+cu129")
+    monkeypatch.setattr(probes, "_nvidia_driver_version", lambda: "550.54.14")
+    report = run_capability_probes(_profile(), probes=["no_such_probe"], registry={})
+    assert report.probe_results[0].outcome == FailureTaxonomy.UNSUPPORTED_CONFIGURATION
+
+
+def test_nvidia_driver_version_reads_nvidia_smi(monkeypatch):
+    import subprocess
+
+    from corpus_studio.platform import probes
+
+    class _Done:
+        def __init__(self, returncode, stdout):
+            self.returncode = returncode
+            self.stdout = stdout
+
+    monkeypatch.setattr(probes.subprocess, "run", lambda *a, **k: _Done(0, "575.51.03\n"))
+    assert probes._nvidia_driver_version() == "575.51.03"
+    monkeypatch.setattr(probes.subprocess, "run", lambda *a, **k: _Done(9, ""))
+    assert probes._nvidia_driver_version() is None
+    monkeypatch.setattr(probes.subprocess, "run", lambda *a, **k: _Done(0, "\n"))
+    assert probes._nvidia_driver_version() is None
+
+    def _missing(*a, **k):
+        raise FileNotFoundError("nvidia-smi")
+
+    monkeypatch.setattr(probes.subprocess, "run", _missing)
+    assert probes._nvidia_driver_version() is None
+
+    def _timeout(*a, **k):
+        raise subprocess.TimeoutExpired("nvidia-smi", 10)
+
+    monkeypatch.setattr(probes.subprocess, "run", _timeout)
+    assert probes._nvidia_driver_version() is None
+
+
+def test_installed_torch_build_reads_distribution_metadata(monkeypatch):
+    from corpus_studio.platform import probes
+
+    monkeypatch.setattr(probes.importlib_metadata, "version", lambda name: "2.13.0+cu129")
+    assert probes._installed_torch_build() == "2.13.0+cu129"
+
+    def _absent(name):
+        raise probes.importlib_metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(probes.importlib_metadata, "version", _absent)
+    assert probes._installed_torch_build() is None

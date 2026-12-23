@@ -806,6 +806,31 @@ now works end to end on this host. (The env-create hashless-PyTorch-index blocke
   gate, CWD isolation) is done + GPU-validated (#832). The remaining follow-up is the readiness recipe's
   int8/16-bit probes (a recipe-probe extension).
 
+## Declared recipe, not yet built: backend-corpus-studio-v2
+
+backend-corpus-studio-v2 is a built-in recipe that succeeds backend-corpus-studio-verified with
+security-fixed pins. **Unverified: not yet trained on a GPU.** No environment has been created from
+it, and it is plan-only: env-create does not provision it. The six existing locked recipes and
+their recorded digests above are unchanged.
+
+| Item | Value |
+|---|---|
+| Recipe digest | 9ebf3ab6d7e2f7525ae6f24ca4e85cee6bb25437a860214ee8cee7d70c5b72e3 |
+| Assurance tier | verified (pinned, hash-verified worker wheel, no reviewed git floor) |
+| Recipe verification | declared |
+| torch | 2.13.0+cu129, from https://download.pytorch.org/whl/cu129 |
+| transformers | 5.25.0 |
+| datasets | 5.1.0 |
+| tokenizers | 0.23.3 |
+| accelerate | 1.14.0 (PYSEC-2026-3804, no fix released) |
+| orjson | not included |
+| Minimum NVIDIA Linux driver | 575.51.03 (CUDA 12.9 release notes, Table 3) |
+
+PyTorch publishes no torch 2.13.0 wheel on its cu128 index, and the cu126 build of 2.13.0 carries no
+sm_120 code. The recipe therefore maps the cu128 accelerator tag that host detection reports for
+this Blackwell host to the cu129 index, which does carry sm_120. Host detection and the index
+mapping of every other recipe are unchanged.
+
 ## Verification boundary — what `HARDWARE_VERIFIED` does and does NOT prove
 
 `HARDWARE_VERIFIED` is the **Environment Manager** evidence level, not a training-run result.
