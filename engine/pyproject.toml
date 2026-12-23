@@ -116,6 +116,7 @@ files = ["corpus_studio"]
 testpaths = ["tests"]
 markers = [
     "integration: opt-in tests that require a running local backend (e.g. Ollama). Enable with CORPUS_STUDIO_OLLAMA_INTEGRATION=1.",
+    "requires_symlinks: skip the test when this host cannot create symbolic links (#972).",
 ]
 
 [tool.setuptools.packages.find]

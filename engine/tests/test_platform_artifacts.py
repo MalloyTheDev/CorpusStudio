@@ -130,6 +130,7 @@ def test_adapter_config_canonicalization_handles_enums_sets_and_order():
         canonical_adapter_config_sha256({"bad": object()})
 
 
+@pytest.mark.requires_symlinks
 def test_bounded_metadata_reader_rejects_empty_and_linked_files(tmp_path):
     empty = tmp_path / "empty.json"
     empty.write_bytes(b"")
@@ -173,6 +174,7 @@ def test_bounded_metadata_reader_detects_an_open_file_identity_change(tmp_path, 
         _stable_bounded_file_bytes(path, limit=10)
 
 
+@pytest.mark.requires_symlinks
 def test_adapter_tree_rejects_missing_roots_links_and_alternate_weights(tmp_path):
     with pytest.raises(ValueError, match="unavailable"):
         _validate_adapter_tree(tmp_path / "missing")
@@ -313,6 +315,7 @@ def test_adapter_tree_rejects_hardlinked_training_args_bin(tmp_path):
         _validate_adapter_tree(root)
 
 
+@pytest.mark.requires_symlinks
 def test_adapter_tree_rejects_symlinked_training_args_bin(tmp_path):
     root = _canonical_adapter(tmp_path / "adapter")
     outside = tmp_path / "outside.bin"

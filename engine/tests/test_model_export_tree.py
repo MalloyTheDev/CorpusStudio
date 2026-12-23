@@ -78,6 +78,7 @@ def test_model_tree_rejects_nested_weights_and_nested_training_args(tmp_path):
         _validate_model_tree(nested_args)
 
 
+@pytest.mark.requires_symlinks
 def test_model_tree_rejects_checkpoints_and_links(tmp_path):
     checkpoint = _model_export(tmp_path / "checkpoint")
     (checkpoint / "checkpoint-10").mkdir()
@@ -105,6 +106,7 @@ def test_model_tree_rejects_checkpoints_and_links(tmp_path):
         _validate_model_tree(linked_dir)
 
 
+@pytest.mark.requires_symlinks
 def test_model_tree_rejects_unusable_roots(tmp_path):
     with pytest.raises(ValueError, match="^model artifact directory is unavailable"):
         _validate_model_tree(tmp_path / "missing")

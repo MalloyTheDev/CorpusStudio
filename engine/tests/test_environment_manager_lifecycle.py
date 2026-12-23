@@ -1533,15 +1533,13 @@ def test_environment_lock_timeout_must_be_finite_and_positive(tmp_path, timeout)
         EnvironmentManager(tmp_path / "manager", lock_timeout_seconds=timeout)
 
 
+@pytest.mark.requires_symlinks
 def test_environment_lock_directory_cannot_redirect_through_a_symlink(tmp_path):
     manager = EnvironmentManager(tmp_path / "manager", lock_timeout_seconds=0.05)
     manager.root.mkdir(parents=True)
     outside = tmp_path / "outside-locks"
     outside.mkdir()
-    try:
-        (manager.root / ".locks").symlink_to(outside, target_is_directory=True)
-    except OSError as exc:  # pragma: no cover - Windows may deny symlink creation.
-        pytest.skip(f"symlink creation unavailable: {exc}")
+    (manager.root / ".locks").symlink_to(outside, target_is_directory=True)
 
     with pytest.raises(EnvironmentManagerError, match="lock path escapes|symbolic link"):
         with manager.environment_lease("safe-env"):
@@ -2469,6 +2467,7 @@ def test_installed_direct_url_metadata_fails_closed(direct_url, message):
         manager_module._validate_installed_direct_url(direct_url)
 
 
+@pytest.mark.requires_symlinks
 @pytest.mark.skipif(os.name == "nt", reason="symlink inventory test")
 def test_lock_probe_rejects_symlinked_distribution_metadata(tmp_path):
     environment_root = tmp_path / "managed-env"
@@ -3093,6 +3092,7 @@ def test_worker_wheel_structural_ambiguities_fail_closed(tmp_path, monkeypatch):
         manager_module._worker_artifact_identity(wrong_identity)
 
 
+@pytest.mark.requires_symlinks
 @pytest.mark.skipif(os.name == "nt", reason="worker artifact symlink test")
 def test_worker_wheel_artifact_symlink_fails_closed(tmp_path):
     wheel = _worker_wheel(tmp_path / "artifact")

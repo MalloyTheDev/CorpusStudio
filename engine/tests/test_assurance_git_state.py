@@ -155,6 +155,7 @@ def _diff_raw(root: Path, *args: str) -> str:
 # --------------------------------------------------------------------------- change-set shapes
 
 
+@pytest.mark.requires_symlinks
 def test_clean_repository_is_empty_change_set(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     proc, record = changeset(root)
@@ -163,6 +164,7 @@ def test_clean_repository_is_empty_change_set(tmp_path: Path) -> None:
     assert record["payload"]["changed_paths"] == []
 
 
+@pytest.mark.requires_symlinks
 def test_unstaged_modification(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "mod.txt").write_bytes(b"changed\n")
@@ -174,6 +176,7 @@ def test_unstaged_modification(tmp_path: Path) -> None:
     assert record["payload"]["changed_path_count"] == 1
 
 
+@pytest.mark.requires_symlinks
 def test_staged_modification(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "mod.txt").write_bytes(b"staged\n")
@@ -182,6 +185,7 @@ def test_staged_modification(tmp_path: Path) -> None:
     assert changed(record)["mod.txt"]["candidate"]["content_digest"] == sha(b"staged\n")
 
 
+@pytest.mark.requires_symlinks
 def test_staged_and_unstaged_divergence_records_net_worktree(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "mod.txt").write_bytes(b"stagedA\n")
@@ -195,6 +199,7 @@ def test_staged_and_unstaged_divergence_records_net_worktree(tmp_path: Path) -> 
     assert entry["base"]["content_digest"] == sha(b"orig\n")
 
 
+@pytest.mark.requires_symlinks
 def test_addition_untracked(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "added.txt").write_bytes(b"new\n")
@@ -205,6 +210,7 @@ def test_addition_untracked(tmp_path: Path) -> None:
     assert entry["candidate"]["content_digest"] == sha(b"new\n")
 
 
+@pytest.mark.requires_symlinks
 def test_deletion(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "del.txt").unlink()
@@ -214,6 +220,7 @@ def test_deletion(tmp_path: Path) -> None:
     assert entry["candidate"] is None
 
 
+@pytest.mark.requires_symlinks
 def test_executable_mode_change(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     # State the new mode in both authorities (see _stage_exec_bit): where core.filemode is true the
@@ -230,6 +237,7 @@ def test_executable_mode_change(tmp_path: Path) -> None:
     assert entry["base"]["content_digest"] == entry["candidate"]["content_digest"] == sha(b"hello\n")
 
 
+@pytest.mark.requires_symlinks
 def test_exec_bit_uses_owner_bit_not_any_exec_bit(tmp_path: Path) -> None:
     # git canonicalizes the exec bit on the OWNER bit only. A file committed 100755 whose worktree
     # mode keeps group/other exec but drops OWNER exec (0o655) is a real git mode change
@@ -408,6 +416,7 @@ def test_init_repo_disables_background_git_maintenance(tmp_path: Path) -> None:
     assert _git(root, "config", "--get", "maintenance.auto").stdout.strip() == "false"
 
 
+@pytest.mark.requires_symlinks
 def test_changeset_never_mutates_committed_state(tmp_path: Path) -> None:
     # `changeset` READS repository state: even when a stale stat-cache makes git refresh .git/index
     # (a content-neutral write we honestly do NOT claim to avoid), it must never alter committed
@@ -435,6 +444,7 @@ def test_changeset_never_mutates_committed_state(tmp_path: Path) -> None:
     assert rec1["payload"]["changed_paths"] == rec2["payload"]["changed_paths"]
 
 
+@pytest.mark.requires_symlinks
 def test_symlink_target_change_is_not_followed(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "link").unlink()
@@ -447,6 +457,7 @@ def test_symlink_target_change_is_not_followed(tmp_path: Path) -> None:
     assert entry["candidate"]["content_digest"] == sha(b"mod.txt")
 
 
+@pytest.mark.requires_symlinks
 def test_ignored_file_is_excluded(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / ".gitignore").write_bytes(b"ignore.me\n")
@@ -457,6 +468,7 @@ def test_ignored_file_is_excluded(tmp_path: Path) -> None:
     assert record["payload"]["changed_path_count"] == 0
 
 
+@pytest.mark.requires_symlinks
 def test_rename_is_delete_plus_add(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     _git(root, "mv", "a.txt", "b.txt")
@@ -469,6 +481,7 @@ def test_rename_is_delete_plus_add(tmp_path: Path) -> None:
     assert "rename" not in json.dumps(record)
 
 
+@pytest.mark.requires_symlinks
 def test_committed_branch_change_is_captured(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     _git(root, "checkout", "-q", "-b", "feature")
@@ -480,6 +493,7 @@ def test_committed_branch_change_is_captured(tmp_path: Path) -> None:
     assert changed(record)["mod.txt"]["candidate"]["content_digest"] == sha(b"feat\n")
 
 
+@pytest.mark.requires_symlinks
 def test_base_side_gitlink_is_modeled(tmp_path: Path) -> None:
     # Gitlinks are modeled from TREES. Build one via cacheinfo (no live submodule checkout needed).
     root, base = make_base_repo(tmp_path)
@@ -499,6 +513,7 @@ def test_base_side_gitlink_is_modeled(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- fingerprint semantics
 
 
+@pytest.mark.requires_symlinks
 def test_fingerprint_is_stable_for_same_content(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "mod.txt").write_bytes(b"changed\n")
@@ -507,6 +522,7 @@ def test_fingerprint_is_stable_for_same_content(tmp_path: Path) -> None:
     assert r1["payload"]["fingerprint"] == r2["payload"]["fingerprint"]
 
 
+@pytest.mark.requires_symlinks
 def test_fingerprint_invalidates_on_change(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "mod.txt").write_bytes(b"first\n")
@@ -516,6 +532,7 @@ def test_fingerprint_invalidates_on_change(tmp_path: Path) -> None:
     assert r1["payload"]["fingerprint"] != r2["payload"]["fingerprint"]
 
 
+@pytest.mark.requires_symlinks
 def test_deterministic_json_output(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "mod.txt").write_bytes(b"changed\n")
@@ -525,6 +542,7 @@ def test_deterministic_json_output(tmp_path: Path) -> None:
     assert p1.stdout == p2.stdout  # byte-identical, including the record_digest
 
 
+@pytest.mark.requires_symlinks
 def test_record_verifies_and_fingerprint_recomputes(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "mod.txt").write_bytes(b"changed\n")
@@ -543,6 +561,7 @@ def test_record_verifies_and_fingerprint_recomputes(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- fail-closed refusals
 
 
+@pytest.mark.requires_symlinks
 def test_missing_base_ref_fails_closed(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     proc, _ = changeset(root, base="no-such-ref")
@@ -584,6 +603,7 @@ def test_workspace_view_refuses_special_file(tmp_path: Path) -> None:
         WorkspaceSourceView(root).state("pipe")
 
 
+@pytest.mark.requires_symlinks
 @pytest.mark.skipif(os.name != "posix", reason="requires posix byte-encoded paths")
 def test_non_utf8_path_fails_closed(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
@@ -595,18 +615,21 @@ def test_non_utf8_path_fails_closed(tmp_path: Path) -> None:
     assert "UTF-8" in proc.stderr
 
 
+@pytest.mark.requires_symlinks
 def test_scope_not_implemented_via_library(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     with pytest.raises(ScopeNotImplemented):
         build_change_set_record(start_dir=root, scope="index")
 
 
+@pytest.mark.requires_symlinks
 def test_scope_rejected_by_cli(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     proc = run_cli(root, "changeset", "--scope", "index", "--base", "main")
     assert proc.returncode == 2  # argparse choices refuse it
 
 
+@pytest.mark.requires_symlinks
 def test_worktree_mutation_during_collection_is_unstable(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     (root / "mod.txt").write_bytes(b"changed\n")
@@ -621,6 +644,7 @@ def test_worktree_mutation_during_collection_is_unstable(tmp_path: Path) -> None
 # --------------------------------------------------------------------------- worktrees & shallow
 
 
+@pytest.mark.requires_symlinks
 def test_linked_worktree(tmp_path: Path) -> None:
     root, _ = make_base_repo(tmp_path)
     wt = tmp_path / "wt"

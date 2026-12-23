@@ -181,6 +181,7 @@ def test_stable_file_bytes_reports_monotonic_completed_byte_progress(tmp_path: P
     assert all(total == len(expected) for _completed, total in progress)
 
 
+@pytest.mark.requires_symlinks
 def test_stable_input_checks_reject_missing_empty_and_link_roots(tmp_path: Path):
     with pytest.raises(ExecutionConfigurationError, match="file does not exist"):
         stable_file_bytes(tmp_path / "missing")
@@ -194,10 +195,7 @@ def test_stable_input_checks_reject_missing_empty_and_link_roots(tmp_path: Path)
     target = tmp_path / "target.txt"
     target.write_text("target", encoding="utf-8")
     link = tmp_path / "link.txt"
-    try:
-        link.symlink_to(target)
-    except OSError:
-        return
+    link.symlink_to(target)
     with pytest.raises(ExecutionConfigurationError, match="cannot be a link"):
         stable_file_bytes(link)
 

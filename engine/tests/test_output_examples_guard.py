@@ -88,6 +88,7 @@ def test_import_convert_refuses_while_another_writer_holds_the_lock(tmp_path: Pa
     assert (project / "examples.jsonl").read_bytes() == before
 
 
+@pytest.mark.requires_symlinks
 def test_import_convert_refuses_symlink_to_examples_jsonl(tmp_path: Path):
     project = _project(tmp_path)
     link = tmp_path / "out.jsonl"
@@ -100,6 +101,7 @@ def test_import_convert_refuses_symlink_to_examples_jsonl(tmp_path: Path):
     assert (project / "examples.jsonl").read_text(encoding="utf-8") == COMMITTED
 
 
+@pytest.mark.requires_symlinks
 def test_import_convert_refuses_dangling_symlink_to_examples_jsonl(tmp_path: Path):
     project = _project(tmp_path)
     (project / "examples.jsonl").unlink()
@@ -144,6 +146,7 @@ def test_import_convert_still_writes_a_staging_file(tmp_path: Path):
     ]
 
 
+@pytest.mark.requires_symlinks
 def test_import_convert_still_replaces_an_unrelated_symlink(tmp_path: Path):
     real = tmp_path / "real.jsonl"
     real.write_text('{"text": "old"}\n', encoding="utf-8")
@@ -186,6 +189,7 @@ def test_preference_export_refuses_while_another_writer_holds_the_lock(tmp_path:
     assert (project / "examples.jsonl").read_text(encoding="utf-8") == PREF_COMMITTED
 
 
+@pytest.mark.requires_symlinks
 def test_preference_export_refuses_symlink_to_examples_jsonl(tmp_path: Path):
     project = _project(tmp_path, "preference", PREF_COMMITTED)
     link = tmp_path / "deliverable.jsonl"
@@ -228,6 +232,7 @@ def test_preference_export_still_writes_a_deliverable(tmp_path: Path):
     assert {row["label"] for row in rows} == {True, False}
 
 
+@pytest.mark.requires_symlinks
 def test_preference_export_still_writes_through_an_unrelated_symlink(tmp_path: Path):
     real = tmp_path / "real.jsonl"
     real.write_text("", encoding="utf-8")

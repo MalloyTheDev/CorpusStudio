@@ -114,6 +114,7 @@ def test_body_errors_propagate_and_release_the_lock(tmp_path: Path) -> None:
     assert _acquire_in_thread(lock, 0.05) is None
 
 
+@pytest.mark.requires_symlinks
 def test_symlinked_lock_file_is_refused(tmp_path: Path) -> None:
     target = tmp_path / "elsewhere"
     target.write_bytes(b"\0")
@@ -124,6 +125,7 @@ def test_symlinked_lock_file_is_refused(tmp_path: Path) -> None:
             pass
 
 
+@pytest.mark.requires_symlinks
 def test_symlinked_lock_directory_is_refused(tmp_path: Path) -> None:
     real_dir = tmp_path / "real"
     real_dir.mkdir()

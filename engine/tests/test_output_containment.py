@@ -93,6 +93,7 @@ def test_dotdot_traversal_into_repository_is_refused() -> None:
         _resolve_sealed_output_root(str(_REPO_ROOT / "engine" / ".." / "docs"))
 
 
+@pytest.mark.requires_symlinks
 def test_symlink_into_repository_is_refused(tmp_path) -> None:
     link = tmp_path / "into-repo"
     link.symlink_to(_REPO_ROOT / "engine")  # realpath resolves the link into the repo

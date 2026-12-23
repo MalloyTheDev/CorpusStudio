@@ -18,6 +18,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from typer.testing import CliRunner
 
 from corpus_studio.cli import app
@@ -116,6 +118,7 @@ def test_parent_traversal_is_rejected(tmp_path: Path):
         assert "escapes the path root" in issues[0].message, value
 
 
+@pytest.mark.requires_symlinks
 def test_a_symlink_out_of_the_root_is_rejected(tmp_path: Path):
     root = _lane(tmp_path)
     outside = tmp_path / "outside"

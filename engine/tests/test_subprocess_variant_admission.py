@@ -983,8 +983,16 @@ _FORGERIES: dict[str, tuple[tuple[str, ...], type[Exception], Any, str]] = {
     "fit_without_peak": (VARIANT_LANES, RunnerFailure, _EXPORT, "raw peak-memory evidence"),
     "peak_with_mismatched_fit": (VARIANT_LANES, RunnerFailure, _EXPORT, "parent-reconstructed"),
 }
+# These forgeries build their fixture with os.symlink, so only they need symlink support (#972).
+_SYMLINK_FORGERIES = {"linked_weights", "linked_extra_file", "linked_directory"}
 _FORGERY_CASES = [
-    (lane, case) for case, (lanes, *_rest) in _FORGERIES.items() for lane in lanes
+    pytest.param(
+        lane,
+        case,
+        marks=pytest.mark.requires_symlinks if case in _SYMLINK_FORGERIES else (),
+    )
+    for case, (lanes, *_rest) in _FORGERIES.items()
+    for lane in lanes
 ]
 
 
@@ -1005,6 +1013,7 @@ def test_forged_success_terminal_is_rejected(tmp_path, lane, case):
     assert admitted == []  # nothing from a rejected terminal is queued for persistence
 
 
+@pytest.mark.requires_symlinks
 @pytest.mark.parametrize("lane", VARIANT_LANES)
 def test_export_tree_policy_runs_before_any_weight_byte_is_hashed(monkeypatch, tmp_path, lane):
     # The content hash follows linked files, so a link escaping the run scope must be refused
