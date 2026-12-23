@@ -191,20 +191,36 @@ def _evaluate_example(
     # flags a "reasoning" model that emitted no reasoning.
     scoring_output = response.text
     reasoning_missing = False
+    reasoning_truncated = False
     if config.reasoning:
         from corpus_studio.training.traces import answer_for_scoring  # noqa: PLC0415
 
-        scoring_output, had_reasoning = answer_for_scoring(response.text)
+        scoring_output, had_reasoning, reasoning_truncated = answer_for_scoring(response.text)
         reasoning_missing = not had_reasoning
+        if reasoning_truncated:
+            # The model started reasoning and never produced an answer. That is a
+            # measured miss (score 0), not an unavailable infrastructure failure.
+            return EvaluationExampleResult(
+                example_id=example.example_id,
+                prompt=example.prompt,
+                expected_output=example.expected_output,
+                model_output=response.text,
+                score=0.0,
+                passed=False,
+                tags=example.tags or config.tags,
+                notes="reasoning_truncated",
+            )
 
     try:
         scored = active_scorer.score(example.prompt, example.expected_output, scoring_output)
     except Exception as exc:
-        # Isolate a scorer failure (e.g. an LLM-judge backend outage, an unparseable
-        # judge reply, or an unexpected scorer RuntimeError) to THIS row: the model
-        # output already succeeded, so keep it, record the row as unavailable
-        # (notes=scorer_error) with the exception type, and finish the rest of the run.
-        # KeyboardInterrupt and SystemExit still propagate.
+        # Isolate a scorer failure (e.g. an LLM-judge backend outage, a judge reply
+        # with no finite score, or an unexpected scorer RuntimeError) to THIS row:
+        # the model output already succeeded, so keep it, record the row as
+        # unavailable (notes=scorer_error) with the exception type, and finish the
+        # rest of the run. One bad judge call must not discard the whole evaluation,
+        # and a judge that produced no score is not a measured 0. KeyboardInterrupt
+        # and SystemExit still propagate.
         return EvaluationExampleResult(
             example_id=example.example_id,
             prompt=example.prompt,

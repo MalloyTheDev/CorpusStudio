@@ -311,3 +311,61 @@ def test_default_eval_scores_the_full_output_including_thinking():
         scorer=scorer,
     )
     assert "<think>" in scorer.actuals[0]  # default mode scores the whole output, thinking included
+
+
+class _FixedBackend:
+    def __init__(self, text: str):
+        self.text = text
+
+    def generate(self, request):
+        return BackendGenerateResponse(text=self.text, model_name="m")
+
+
+def test_reasoning_mode_scores_close_tag_only_output_on_the_answer():
+    examples = extract_evaluation_examples(
+        [{"instruction": "Capital of France?", "input": "", "output": "Paris"}],
+        "instruction",
+    )
+    report = run_evaluation(
+        EvaluationRunConfig(dataset="d", model="m", schema_id="instruction", reasoning=True),
+        examples,
+        _FixedBackend("The capital of France is Paris not Lyon </think>Lyon"),
+    )
+    row = report.results[0]
+    assert row.score == 0.0
+    assert row.passed is False
+    assert row.notes != "no_reasoning"
+    assert "no_reasoning" not in (row.notes or "")
+
+
+def test_reasoning_mode_truncated_think_is_a_measured_zero():
+    examples = extract_evaluation_examples(
+        [{"instruction": "Capital of France?", "input": "", "output": "Paris"}],
+        "instruction",
+    )
+    report = run_evaluation(
+        EvaluationRunConfig(dataset="d", model="m", schema_id="instruction", reasoning=True),
+        examples,
+        _FixedBackend("<think>The answer is Paris because ..."),
+    )
+    row = report.results[0]
+    assert row.score == 0.0
+    assert row.passed is False
+    assert row.notes == "reasoning_truncated"
+    assert report.unavailable_examples == 0
+    assert report.average_score == 0.0
+
+
+def test_reasoning_mode_plain_output_is_flagged_no_reasoning():
+    examples = extract_evaluation_examples(
+        [{"instruction": "Capital of France?", "input": "", "output": "Paris"}],
+        "instruction",
+    )
+    report = run_evaluation(
+        EvaluationRunConfig(dataset="d", model="m", schema_id="instruction", reasoning=True),
+        examples,
+        _FixedBackend("Paris"),
+    )
+    row = report.results[0]
+    assert row.passed is True
+    assert row.notes == "no_reasoning"

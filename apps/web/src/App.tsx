@@ -134,8 +134,16 @@ export default function App() {
             </button>
           </div>
         ) : null}
-        <button className="cs-btn" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-          {theme === "dark" ? "☾ Dark" : "☀ Light"}
+        <button
+          type="button"
+          className="cs-btn cs-theme-toggle"
+          aria-pressed={theme === "dark"}
+          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+        >
+          <span className="cs-theme-toggle-mark" aria-hidden="true">
+            ☾
+          </span>
+          <span>Dark theme</span>
         </button>
       </header>
 
