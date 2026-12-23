@@ -7,5 +7,7 @@ export default defineConfig({
   base: "./",
   clearScreen: false,
   server: { port: 1420, strictPort: true },
-  build: { outDir: "dist", target: "es2022", sourcemap: false },
+  // Never inline assets as data: URLs: the desktop content security policy only loads fonts and
+  // images served from the app itself.
+  build: { outDir: "dist", target: "es2022", sourcemap: false, assetsInlineLimit: 0 },
 });

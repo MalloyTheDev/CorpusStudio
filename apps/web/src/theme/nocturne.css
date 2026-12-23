@@ -52,7 +52,7 @@
 }
 
 :root {
-  --cs-font: Inter, system-ui, sans-serif;
+  --cs-font: "Inter Variable", Inter, system-ui, sans-serif;
   --cs-mono: ui-monospace, Menlo, Consolas, monospace;
   --cs-radius-card: 12px;
   --cs-radius-button: 8px;

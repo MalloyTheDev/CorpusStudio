@@ -40,12 +40,21 @@ npm install
 npm run gen:contracts   # regenerate TS types from docs/contracts (committed; run after a contract change)
 npm run typecheck       # tsc --noEmit
 npm run build           # tsc + vite build (the CI-gated frontend build)
+npm test                # unit and component tests (Vitest; needs Node 22.22.2+ or 24.15+)
 npm run dev             # vite dev server on :1420
 
 # Desktop shell (needs the Rust toolchain + a WebView runtime):
 npm run tauri dev       # run the Tauri window
 npm run tauri build     # bundle the desktop app
 ```
+
+## Tests
+
+`npm test` runs every `src/**/*.test.ts(x)` file once in a simulated page (`npm run test:watch` reruns
+on change). There is no engine in these tests: `src/test/tauri.ts` stands in for the Tauri bridge, and
+a test calls `setTauri({ command: handler })` to act as the desktop app, or leaves it out to act as a
+plain browser. Shared engine replies are in `src/test/fixtures.ts`. The Rust side is tested with
+`cargo test --locked` in `src-tauri/`. CI runs the Rust tests; it does not run `npm test` yet (#520).
 
 ## Status
 
