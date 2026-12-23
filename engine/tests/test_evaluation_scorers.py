@@ -79,13 +79,19 @@ def test_parse_eval_judgment_clamps_valid_scores(text, expected_score):
         "the model did fine",           # prose, no JSON
         '{"rationale": "no score key"}',  # JSON without a numeric score
         '{"score": "high"}',              # non-numeric score
+        '{"score": NaN, "rationale": "x"}',
+        '{"score": Infinity, "rationale": "x"}',
+        '{"score": -Infinity, "rationale": "x"}',
     ],
 )
-def test_parse_eval_judgment_flags_unparseable_without_crashing(text):
-    result = parse_eval_judgment(text)
-    assert result.score == 0.0
-    assert result.rationale is not None
-    assert result.rationale.startswith("judge_unparseable")
+def test_parse_eval_judgment_rejects_replies_without_a_finite_score(text):
+    with pytest.raises(ValueError, match="judge_unparseable"):
+        parse_eval_judgment(text)
+
+
+def test_parse_eval_judgment_still_clamps_finite_out_of_range_scores():
+    assert parse_eval_judgment('{"score": 150}').score == 100.0
+    assert parse_eval_judgment('{"score": -5}').score == 0.0
 
 
 # ---- LLM judge scorer + policy ----------------------------------------------
@@ -161,6 +167,62 @@ def test_run_evaluation_isolates_a_scorer_failure_to_one_row():
 class FakeModelBackend:
     def generate(self, request):
         return BackendGenerateResponse(text="X means Y.", model_name="fake-local")
+
+
+def test_prose_judge_reply_is_unavailable_and_does_not_change_the_average():
+    rows = [
+        {"instruction": "A.", "input": "", "output": "a"},
+        {"instruction": "B.", "input": "", "output": "b"},
+    ]
+    examples = extract_evaluation_examples(rows, "instruction")
+
+    class MixedJudge:
+        def __init__(self):
+            self.calls = 0
+
+        def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                return BackendGenerateResponse(
+                    text='{"score": 80, "rationale": "ok"}', model_name="judge"
+                )
+            return BackendGenerateResponse(text="I think it is good", model_name="judge")
+
+    report = run_evaluation(
+        EvaluationRunConfig(dataset="d", model="fake-local", schema_id="instruction"),
+        examples,
+        FakeModelBackend(),
+        scorer=LlmJudgeScorer(MixedJudge(), "judge-model", policy=_evaluator_policy(True)),
+    )
+    assert report.examples_tested == 2
+    assert report.unavailable_examples == 1
+    assert report.average_score == 80.0
+    assert report.results[0].score == 80.0 and report.results[0].passed
+    assert report.results[1].notes == "scorer_error"
+    assert report.results[1].error is not None
+    assert "judge_unparseable" in report.results[1].error
+    assert report.results[1].model_output == "X means Y."
+
+
+def test_nonfinite_judge_scores_are_unavailable_not_perfect():
+    rows = [{"instruction": "A.", "input": "", "output": "a"}]
+    examples = extract_evaluation_examples(rows, "instruction")
+    for payload in (
+        '{"score": NaN, "rationale": "x"}',
+        '{"score": Infinity, "rationale": "x"}',
+        '{"score": -Infinity, "rationale": "x"}',
+    ):
+        report = run_evaluation(
+            EvaluationRunConfig(dataset="d", model="fake-local", schema_id="instruction"),
+            examples,
+            FakeModelBackend(),
+            scorer=LlmJudgeScorer(
+                FakeJudgeBackend(payload), "judge-model", policy=_evaluator_policy(True)
+            ),
+        )
+        assert report.unavailable_examples == 1
+        assert report.results[0].notes == "scorer_error"
+        assert report.average_score == 0.0  # nothing measured; headline fallback until #890
 
 
 def test_run_evaluation_with_judge_scorer_sets_metric_and_rationale():

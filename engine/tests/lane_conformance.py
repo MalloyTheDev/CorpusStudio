@@ -394,29 +394,49 @@ MATRIX: dict[str, dict[str, Cell]] = {
     },
     "formatter-identity": {
         _SFT: Cell(
-            Status.UNPROVEN,
-            "The only lane that compares the sealed identity, and the refusal string appears in no "
-            "test; run_training is pragma: no cover, so nothing drives execution to it.",
-            issue=923,
+            Status.ENFORCED,
+            "verify_sealed_formatter and run_training both compare the sealed formatter_id and "
+            "formatter_sha256 against formatter_identity(dataset_format).",
+            proof=(
+                "tests/test_formatter_identity_admission.py::"
+                "test_verify_sealed_formatter_admits_and_refuses_every_lane"
+            ),
         ),
         _DPO: Cell(
-            Status.GAP,
-            "The planner seals formatter_id and formatter_sha256, and the worker formats without "
-            "ever comparing them.",
-            issue=919,
+            Status.ENFORCED,
+            "verify_sealed_formatter runs in _admit_sealed_loader and run_preference before torch "
+            "import or dataset formatting.",
+            proof=(
+                "tests/test_formatter_identity_admission.py::"
+                "test_workers_refuse_mismatched_formatter_before_torch_import"
+            ),
         ),
-        _RM: Cell(Status.GAP, "Same sealed policy, same missing comparison.", issue=919),
+        _RM: Cell(
+            Status.ENFORCED,
+            "verify_sealed_formatter runs in _admit_sealed_loader and run_reward before torch "
+            "import or dataset formatting.",
+            proof=(
+                "tests/test_formatter_identity_admission.py::"
+                "test_workers_refuse_mismatched_formatter_before_torch_import"
+            ),
+        ),
         _RL: Cell(
-            Status.GAP,
-            "The worker's only reference to the sealed identity is a comment asserting the binding; "
-            "nothing checks it.",
-            issue=919,
+            Status.ENFORCED,
+            "verify_sealed_formatter runs in _admit_sealed_loader and run_rollout before torch "
+            "import or prompt formatting.",
+            proof=(
+                "tests/test_formatter_identity_admission.py::"
+                "test_workers_refuse_mismatched_formatter_before_torch_import"
+            ),
         ),
         _FFT: Cell(
-            Status.GAP,
-            "The loader view carries both fields to the worker, which never reads them; the one "
-            "comparison lives in run_training, which this lane never calls.",
-            issue=919,
+            Status.ENFORCED,
+            "verify_sealed_formatter runs in _admit_sealed_loader and run_full_finetune before "
+            "torch import or dataset formatting.",
+            proof=(
+                "tests/test_formatter_identity_admission.py::"
+                "test_workers_refuse_mismatched_formatter_before_torch_import"
+            ),
         ),
         _PT: Cell(
             Status.NOT_APPLICABLE,
