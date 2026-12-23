@@ -28,7 +28,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TextIO, Literal, cast
+from typing import Any, TextIO, Literal, cast
 
 from corpus_studio.platform.build_provenance import read_source_commit
 from corpus_studio.platform.common import MemoryMetrics
@@ -57,6 +57,11 @@ from corpus_studio.platform.contracts import (
     WorkerArtifactIdentity,
 )
 from corpus_studio.platform.enums import OperatingSystem
+from corpus_studio.platform.execution_config import (
+    SUCCESS_EVIDENCE_FIELDS,
+    ExecutionConfigurationError,
+    resolved_execution_binding,
+)
 from corpus_studio.platform.host_platform import detect_operating_system
 
 Phase = Literal["baseline", "setup", "warmup", "measured", "teardown"]
@@ -722,14 +727,20 @@ def identity_from_plan(
             base.dataset_fingerprint = plan.dataset_ref.hash.value
         if plan.environment_ref is not None and plan.environment_ref.hash is not None:
             base.environment_lock_hash = plan.environment_ref.hash.value
-        execution = plan.resolved_execution
-        if execution is not None:
-            # The sealed hash lives on the resolved config as ``configuration_hash`` (a prior version
-            # read the non-existent ``execution_configuration_hash`` attribute, so this was always
-            # null). ``verify_execution_configuration_hash`` proves the sealed value equals a fresh
-            # canonical recomputation, so reading the sealed field is authoritative.
-            base.execution_configuration_hash = execution.configuration_hash
-            base.sequence_view = plan.sequence.max_sequence_len
+        try:
+            binding = resolved_execution_binding(plan)
+        except ExecutionConfigurationError:
+            # Two execution seals on one plan (only reachable through an unvalidated copy): neither
+            # governs, so the lineage leaves the sealed hash unset rather than guess.
+            binding = None
+        if binding is not None:
+            # The plan's single sealed variant (adapter SFT, preference, pretraining, full fine-tune,
+            # reward or rollout). The sealed hash lives on the resolved config as
+            # ``configuration_hash``; the per-variant verifier proves it equals a fresh canonical
+            # recomputation, so reading the sealed field is authoritative. The sequence view comes
+            # from the same seal (for adapter SFT, RunPlan validation pins it to ``plan.sequence``).
+            base.execution_configuration_hash = binding.configuration_hash
+            base.sequence_view = binding.config.sequence.max_sequence_len
     if overlay is not None:
         # The overlay carries study/protocol/commit/wheel/lock/capability/probe lineage. Resume
         # lineage is manifest-authoritative (derived above from ``resume_lineage``), so it is never
@@ -800,6 +811,17 @@ def _step_rows(events: Sequence[RunEvent]) -> list[_StepRow]:
     return [rows[key] for key in sorted(rows)]
 
 
+def _success_evidence(manifest: RunManifest) -> Any | None:
+    """The manifest's success evidence from whichever admitted family is present (adapter SFT,
+    pretraining, preference, full fine-tune, reward, rollout), or None. Every family carries the
+    same ``execution.trainable_state`` / ``execution.gradient_coverage`` evidence blocks."""
+    for field_name in SUCCESS_EVIDENCE_FIELDS:
+        evidence = getattr(manifest, field_name, None)
+        if evidence is not None:
+            return evidence
+    return None
+
+
 def _step_summary(
     events: Sequence[RunEvent],
     manifest: RunManifest,
@@ -835,7 +857,7 @@ def _step_summary(
         and row.step_time_seconds > 0
     ]
 
-    evidence = manifest.training_success_evidence
+    evidence = _success_evidence(manifest)
     gradient_count = changed_count = None
     before_hash = after_hash = None
     if evidence is not None:
@@ -1217,7 +1239,7 @@ def summarize_run_telemetry(
 
     outcome = RunOutcomeSummary(
         state=manifest.state,
-        training_success=manifest.training_success_evidence is not None,
+        training_success=_success_evidence(manifest) is not None,
         failure_taxonomy=manifest.failure.taxonomy if manifest.failure else None,
         failure_stage=manifest.failure.stage if manifest.failure else None,
         measured_fit=manifest.final_fit,
