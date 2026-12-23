@@ -67,6 +67,7 @@ from corpus_studio.platform.supervisor import (
     _now_iso,
     _sanitize_id,
     run_record_directory,
+    validate_step_event_binding,
     validate_training_success_evidence,
     write_run_manifest,
 )
@@ -496,7 +497,7 @@ def execute_run_subprocess(
     current_stage: StageMarker | None = None
     preflight_deadline: float | None = None
     preflight_finished = False
-    resolved_training = plan.resolved_execution is not None
+    resolved_training = resolved_execution_binding(plan) is not None
     dispatch_message_id = f"c-{rid}"
     progress_deadline = time.monotonic() + silence_timeout_s
 
@@ -1153,6 +1154,7 @@ def _admit_terminal_success(
             )
     else:
         _verify_variant_schedule(binding, evidence)
+        validate_step_event_binding(events, evidence.execution)
         _verify_variant_export_bytes(binding, artifact, integrity.metadata_hash, evidence)
 
     measured_peak = evidence.measured_peak

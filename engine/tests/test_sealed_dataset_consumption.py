@@ -422,12 +422,18 @@ def test_same_bytes_run_is_admitted_with_the_consumed_digest_on_its_event_stream
     execution = plan.resolved_reward_execution
     sealed_digest = execution.inputs.dataset.content_sha256
 
-    def _fake_run_reward(execution, *, dataset, output_dir=None, stage_callback=None):
+    def _fake_run_reward(execution, *, dataset, output_dir=None, stage_callback=None, step_callback=None, should_cancel=None):
         assert isinstance(dataset, VerifiedDataset)
         assert dataset.content_sha256 == sealed_digest
         assert list(dataset.rows) == rows_for("SEALED")
+        ev = _reward_success()
+        if stage_callback is not None:
+            stage_callback("optimizer_created", "optimizer initialized")
+        if step_callback is not None:
+            for sl in ev.execution.step_losses:
+                step_callback(sl.optimizer_step, sl.loss)
         Path(output_dir).mkdir(parents=True)
-        return types.SimpleNamespace(output_dir=output_dir, success_evidence=_reward_success())
+        return types.SimpleNamespace(output_dir=output_dir, success_evidence=ev)
 
     monkeypatch.setattr(reward_worker, "run_reward", _fake_run_reward)
     monkeypatch.setattr(supervisor, "_reload_verify_adapter", lambda *_a, **_k: (True, None))

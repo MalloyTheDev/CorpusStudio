@@ -35,7 +35,9 @@ from corpus_studio.platform.artifacts import build_artifact_manifest
 from corpus_studio.platform.common import HashRef, MemoryMetrics, Ref
 from corpus_studio.platform.contracts import (
     ArtifactManifest,
+    EventMetrics,
     FailureRecord,
+    RunEvent,
     RunManifest,
     RunPlan,
     TerminalResultBody,
@@ -270,12 +272,50 @@ def _genuine_terminal(
     return plan, rid, manifest, [artifact]
 
 
+def _step_events_for(plan: RunPlan, rid: str, manifest: RunManifest) -> list[RunEvent]:
+    """Build the matching optimizer_created + per-step metric RunEvents for a variant manifest."""
+    binding = resolved_execution_binding(plan)
+    if binding is None:
+        return []
+    evidence = getattr(manifest, binding.evidence_field, None)
+    if evidence is None or getattr(evidence, "execution", None) is None:
+        return []
+    events: list[RunEvent] = [
+        RunEvent(
+            run_id=rid,
+            seq=1,
+            emitted_at="2026-01-01T00:00:00+00:00",
+            event_type="stage",
+            stage=StageMarker.optimizer_created,
+            message="optimizer initialized",
+        )
+    ]
+    for idx, sl in enumerate(evidence.execution.step_losses, start=2):
+        events.append(
+            RunEvent(
+                run_id=rid,
+                seq=idx,
+                emitted_at="2026-01-01T00:00:00+00:00",
+                event_type="metric",
+                optimizer_step=sl.optimizer_step,
+                metrics=EventMetrics(loss=sl.loss),
+                message=f"[{sl.optimizer_step}] step",
+            )
+        )
+    return events
+
+
+def _event_messages(events: list[RunEvent]) -> list[tuple[str, dict[str, Any]]]:
+    return [("event", ev.model_dump(mode="json")) for ev in events]
+
+
 def _admit(
     plan: RunPlan,
     rid: str,
     manifest: RunManifest,
     artifacts: list[ArtifactManifest],
     admitted: list[ArtifactManifest] | None = None,
+    events: list[RunEvent] | None = None,
 ) -> RunManifest:
     # model_construct: the parent must hold on its own, even for a shape (two evidence families)
     # that contract validation would already refuse on the wire.
@@ -286,7 +326,8 @@ def _admit(
         artifacts=artifacts,
         failure=None,
     )
-    return _parse_terminal(body, plan, rid, [], admitted if admitted is not None else [])
+    resolved_events = _step_events_for(plan, rid, manifest) if events is None else events
+    return _parse_terminal(body, plan, rid, resolved_events, admitted if admitted is not None else [])
 
 
 def _terminal_message(rid: str, manifest: RunManifest, artifacts: list[ArtifactManifest]):
@@ -698,8 +739,14 @@ def test_parent_admission_imports_no_heavy_module_in_a_fresh_interpreter(tmp_pat
         body = TerminalResultBody(
             run_id=rid, outcome=FailureTaxonomy.PASS, run_manifest=manifest, artifacts=artifacts
         )
+        ev_dump = [e.model_dump(mode="json") for e in _step_events_for(plan, rid, manifest)]
         cases.append(
-            {"plan": plan.model_dump(mode="json"), "rid": rid, "body": body.model_dump(mode="json")}
+            {
+                "plan": plan.model_dump(mode="json"),
+                "rid": rid,
+                "body": body.model_dump(mode="json"),
+                "events": ev_dump,
+            }
         )
     cases_path = tmp_path / "cases.json"
     cases_path.write_text(json.dumps(cases), encoding="utf-8")
@@ -713,15 +760,16 @@ def test_parent_admission_imports_no_heavy_module_in_a_fresh_interpreter(tmp_pat
         "            attempts.append(name)\n"
         "        return None\n"
         "sys.meta_path.insert(0, Tripwire())\n"
-        "from corpus_studio.platform.contracts import RunPlan, TerminalResultBody\n"
+        "from corpus_studio.platform.contracts import RunEvent, RunPlan, TerminalResultBody\n"
         "from corpus_studio.platform.subprocess_supervisor import _parse_terminal\n"
         f"cases = json.load(open({str(cases_path)!r}, encoding='utf-8'))\n"
         "states = []\n"
         "for case in cases:\n"
         "    plan = RunPlan.model_validate(case['plan'])\n"
         "    body = TerminalResultBody.model_validate(case['body'])\n"
+        "    events = [RunEvent.model_validate(e) for e in case['events']]\n"
         "    admitted = []\n"
-        "    states.append(_parse_terminal(body, plan, case['rid'], [], admitted).state)\n"
+        "    states.append(_parse_terminal(body, plan, case['rid'], events, admitted).state)\n"
         "    assert len(admitted) == 1\n"
         "loaded = sorted(m for m in sys.modules if m.split('.')[0] in HEAVY)\n"
         "print(json.dumps({'states': states, 'attempts': attempts, 'heavy': loaded}))\n"
@@ -1058,7 +1106,7 @@ def test_epoch_scheduled_variant_requires_at_least_one_completed_step(tmp_path):
     epoch_binding = dataclasses.replace(
         binding, config=binding.config.model_copy(update={"schedule": schedule})
     )
-    _admit_terminal_success(epoch_binding, plan, rid, manifest, artifacts, [])
+    _admit_terminal_success(epoch_binding, plan, rid, manifest, artifacts, _step_events_for(plan, rid, manifest))
     evidence = manifest.preference_success_evidence
     assert evidence is not None
     zero = manifest.model_copy(
@@ -1257,6 +1305,7 @@ def _replay_genuine_dpo(tmp_path, *, peak=None, monkeypatch=None, fail_persisten
         worker_argv=_fake_worker(
             [
                 _accepted(rid, _binding(plan).configuration_hash),
+                *_event_messages(_step_events_for(plan, rid, manifest)),
                 _terminal_message(rid, manifest, artifacts),
             ],
             hello_body=_hello_body(plan),

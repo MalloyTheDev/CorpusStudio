@@ -194,6 +194,20 @@ def _trainer_failure(exc: TrainerError, *, stage: StageMarker) -> RunnerFailure:
     )
 
 
+def _lane_step_callback(
+    ctx: RunContext, total_steps: int | None
+) -> Callable[[int, float], None]:
+    """Emit one loss metric RunEvent per completed optimizer step and honor in-process cancel."""
+
+    def _on_step(step: int, loss: float) -> None:
+        if ctx.cancelled:
+            raise _CancelTraining
+        label = f"[{step}/{total_steps}] step" if total_steps is not None else f"[{step}] step"
+        ctx.emit_metric(optimizer_step=step, metrics=EventMetrics(loss=loss), message=label)
+
+    return _on_step
+
+
 class _LaneStages:
     """The ``stage_callback`` handed to a DPO, reward, full-parameter SFT or on-policy RL worker: a typed
     progress name becomes a stage RunEvent (and the last reached stage, which a trainer refusal is
@@ -817,11 +831,21 @@ class PretrainingRunner:
             PretrainingError,
             run_pretraining,
         )
+        from corpus_studio.training.trainer import WorkerCancelledError  # noqa: PLC0415
 
+        stages = _LaneStages(ctx)
+        step_cb = _lane_step_callback(ctx, execution.schedule.max_steps)
         try:
             result = run_pretraining(
-                execution, corpus_root=self.corpus_root, output_dir=str(scoped_output)
+                execution,
+                corpus_root=self.corpus_root,
+                output_dir=str(scoped_output),
+                stage_callback=stages,
+                step_callback=step_cb,
+                should_cancel=lambda: ctx.cancelled,
             )
+        except (_CancelTraining, WorkerCancelledError) as exc:
+            raise RunCancelled("run cancelled during pretraining") from exc
         except PretrainingError as exc:
             raise RunnerFailure(
                 str(exc),
@@ -1032,9 +1056,13 @@ class FullFinetuneRunner:
             FullFinetuneTokenCoverage,
             run_full_finetune,
         )
-        from corpus_studio.training.trainer import TrainerError  # noqa: PLC0415
+        from corpus_studio.training.trainer import (  # noqa: PLC0415
+            TrainerError,
+            WorkerCancelledError,
+        )
 
         stages = _LaneStages(ctx)
+        step_cb = _lane_step_callback(ctx, execution.schedule.max_steps)
 
         def _record_coverage(coverage: FullFinetuneTokenCoverage) -> None:
             # The measured token coverage (and, under a sealed lossy policy, exactly what was cut) is
@@ -1051,7 +1079,11 @@ class FullFinetuneRunner:
                 output_dir=str(scoped_output),
                 stage_callback=stages,
                 coverage_callback=_record_coverage,
+                step_callback=step_cb,
+                should_cancel=lambda: ctx.cancelled,
             )
+        except (_CancelTraining, WorkerCancelledError) as exc:
+            raise RunCancelled("run cancelled during full-parameter SFT") from exc
         except FullFinetuneDataRefusal as exc:
             # The sealed data policy refused the dataset in the pre-weight preflight: a configuration
             # the worker cannot honor, attributed to the preflight stage it reached (the adapter SFT
@@ -1149,13 +1181,24 @@ class PreferenceRunner:
             PreferenceWorkerError,
             run_preference,
         )
-        from corpus_studio.training.trainer import TrainerError  # noqa: PLC0415
+        from corpus_studio.training.trainer import (  # noqa: PLC0415
+            TrainerError,
+            WorkerCancelledError,
+        )
 
         stages = _LaneStages(ctx)
+        step_cb = _lane_step_callback(ctx, execution.schedule.max_steps)
         try:
             result = run_preference(
-                execution, dataset=dataset, output_dir=str(scoped_output), stage_callback=stages
+                execution,
+                dataset=dataset,
+                output_dir=str(scoped_output),
+                stage_callback=stages,
+                step_callback=step_cb,
+                should_cancel=lambda: ctx.cancelled,
             )
+        except (_CancelTraining, WorkerCancelledError) as exc:
+            raise RunCancelled("run cancelled during preference training") from exc
         except PreferenceWorkerError as exc:
             raise RunnerFailure(
                 str(exc),
@@ -1239,13 +1282,24 @@ class RewardRunner:
             RewardWorkerError,
             run_reward,
         )
-        from corpus_studio.training.trainer import TrainerError  # noqa: PLC0415
+        from corpus_studio.training.trainer import (  # noqa: PLC0415
+            TrainerError,
+            WorkerCancelledError,
+        )
 
         stages = _LaneStages(ctx)
+        step_cb = _lane_step_callback(ctx, execution.schedule.max_steps)
         try:
             result = run_reward(
-                execution, dataset=dataset, output_dir=str(scoped_output), stage_callback=stages
+                execution,
+                dataset=dataset,
+                output_dir=str(scoped_output),
+                stage_callback=stages,
+                step_callback=step_cb,
+                should_cancel=lambda: ctx.cancelled,
             )
+        except (_CancelTraining, WorkerCancelledError) as exc:
+            raise RunCancelled("run cancelled during reward training") from exc
         except RewardWorkerError as exc:
             raise RunnerFailure(
                 str(exc),
@@ -1330,13 +1384,24 @@ class RolloutRunner:
             RolloutWorkerError,
             run_rollout,
         )
-        from corpus_studio.training.trainer import TrainerError  # noqa: PLC0415
+        from corpus_studio.training.trainer import (  # noqa: PLC0415
+            TrainerError,
+            WorkerCancelledError,
+        )
 
         stages = _LaneStages(ctx)
+        step_cb = _lane_step_callback(ctx, execution.schedule.max_steps)
         try:
             result = run_rollout(
-                execution, dataset=dataset, output_dir=str(scoped_output), stage_callback=stages
+                execution,
+                dataset=dataset,
+                output_dir=str(scoped_output),
+                stage_callback=stages,
+                step_callback=step_cb,
+                should_cancel=lambda: ctx.cancelled,
             )
+        except (_CancelTraining, WorkerCancelledError) as exc:
+            raise RunCancelled("run cancelled during rollout training") from exc
         except RolloutWorkerError as exc:
             raise RunnerFailure(
                 str(exc),

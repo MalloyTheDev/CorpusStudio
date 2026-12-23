@@ -27,6 +27,7 @@ GPU run). Only the small pure helpers are base-gate tested."""
 from __future__ import annotations
 
 import types
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -73,6 +74,8 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
     dataset: VerifiedDataset,
     output_dir: str | None = None,
     stage_callback: StageFn | None = None,
+    step_callback: Callable[[int, float], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> RewardRunResult:
     """Load the sealed nf4 SEQ_CLS base + LoRA score head, tokenize the sealed preference pairs, hold out a
     deterministic seeded ranking-eval split, train via ``run_reward_training``, assemble the formal
@@ -235,6 +238,7 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
     max_steps = concrete_reward_max_steps(execution, len(train_pairs))
     tracker = RewardExecutionTracker(expected_steps=max_steps, gradients=gradient_tracker)
     tracker.on_train_begin(optimizer)
+    _stage("optimizer_created", f"optimizer initialized ({type(optimizer).__name__})")
 
     # --- train via the reward primitive (a TrainerError is a fail-closed data/finiteness refusal) ---
     # The sealed SDPA kernel stays exclusive for the whole call; a context failure propagates unwrapped.
@@ -253,6 +257,9 @@ def run_reward(  # pragma: no cover - optional training-stack integration; prove
                 gradient_checkpointing=execution.gradient_checkpointing,
                 max_grad_norm=opt.max_grad_norm,
                 optimizer=optimizer,
+                stage_callback=_stage,
+                step_callback=step_callback,
+                should_cancel=should_cancel,
                 truncation_allowed=view.truncation_allowed,
             )
         except TrainerError as exc:

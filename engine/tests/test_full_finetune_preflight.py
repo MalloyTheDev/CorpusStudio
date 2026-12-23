@@ -705,7 +705,7 @@ def test_the_runner_attributes_a_data_refusal_to_the_reached_stage_and_keeps_upd
     monkeypatch.chdir(tmp_path)
     plan = _full_finetune_plan(tmp_path, _instruction_rows(), sequence_len=8)
 
-    def _fake_worker(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None):
+    def _fake_worker(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None, step_callback=None, should_cancel=None):
         stage_callback("tokenizer_load", "loaded and verified the sealed tokenizer")
         stage_callback("dataset_formatting", "formatted all 3 dataset rows")
         raise error
@@ -814,7 +814,7 @@ def test_the_runner_suggests_a_lossy_policy_only_for_a_policy_refusal(
     monkeypatch.chdir(tmp_path)
     plan = _full_finetune_plan(tmp_path, _instruction_rows(), sequence_len=8)
 
-    def _fake_worker(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None):
+    def _fake_worker(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None, step_callback=None, should_cancel=None):
         stage_callback("dataset_formatting", "formatting 3 sealed dataset rows")
         raise error
 

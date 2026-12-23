@@ -233,28 +233,44 @@ sup._reload_verify_full_model = lambda *a, **k: (True, None)
 LANE = {lane!r}
 def _steps(execution):
     return execution.schedule.max_steps or 1
+def _emit(steps, kwargs):
+    stage_cb = kwargs.get("stage_callback")
+    step_cb = kwargs.get("step_callback")
+    if stage_cb is not None:
+        stage_cb("optimizer_created", "optimizer initialized (AdamW)")
+    if step_cb is not None:
+        for step in range(1, steps + 1):
+            step_cb(step, 0.5)
 if LANE == "preference":
     import corpus_studio.training.preference_worker as m
-    def fake(execution, *, output_dir, **_kwargs):
-        ev = fx.write_adapter_export("preference", Path(output_dir), _steps(execution))
+    def fake(execution, *, output_dir, **kwargs):
+        steps = _steps(execution)
+        _emit(steps, kwargs)
+        ev = fx.write_adapter_export("preference", Path(output_dir), steps)
         return m.PreferenceRunResult(output_dir=output_dir, success_evidence=ev)
     m.run_preference = fake
 elif LANE == "reward":
     import corpus_studio.training.reward_worker as m
-    def fake(execution, *, output_dir, **_kwargs):
-        ev = fx.write_adapter_export("reward", Path(output_dir), _steps(execution))
+    def fake(execution, *, output_dir, **kwargs):
+        steps = _steps(execution)
+        _emit(steps, kwargs)
+        ev = fx.write_adapter_export("reward", Path(output_dir), steps)
         return m.RewardRunResult(output_dir=output_dir, success_evidence=ev)
     m.run_reward = fake
 elif LANE == "full_finetune":
     import corpus_studio.training.full_finetune_trainer as m
-    def fake(execution, *, output_dir, **_kwargs):
-        ev = fx.write_model_export(Path(output_dir), _steps(execution))
+    def fake(execution, *, output_dir, **kwargs):
+        steps = _steps(execution)
+        _emit(steps, kwargs)
+        ev = fx.write_model_export(Path(output_dir), steps)
         return m.FullFinetuneRunResult(output_dir=output_dir, success_evidence=ev)
     m.run_full_finetune = fake
 else:
     import corpus_studio.training.pretraining_trainer as m
-    def fake(execution, *, corpus_root=".", output_dir=None, **_kwargs):
-        ev = fx.write_model_export(Path(output_dir), _steps(execution))
+    def fake(execution, *, corpus_root=".", output_dir=None, **kwargs):
+        steps = _steps(execution)
+        _emit(steps, kwargs)
+        ev = fx.write_model_export(Path(output_dir), steps)
         return m.PretrainResult(
             output_dir=output_dir, cpu_toy=True, steps=ev.execution.completed_optimizer_steps,
             vocab_size=32, num_blocks=1, coverage_ratio=1.0, tokenizer_source="train",

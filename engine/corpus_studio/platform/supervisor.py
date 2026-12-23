@@ -371,39 +371,15 @@ class SupervisedRun:
     artifacts: list[ArtifactManifest]
 
 
-def validate_training_success_evidence(
-    plan: RunPlan,
-    run_id: str,
+def validate_step_event_binding(
     events: Sequence[RunEvent],
-    produced: Sequence[ProducedArtifact],
-    artifacts: Sequence[ArtifactManifest],
-    execution_evidence: TrainingExecutionEvidence | None,
-    measured_peak: MemoryMetrics | None,
-) -> TrainingSuccessEvidence:
-    """Reconcile every resolved-training success gate before terminal PASS or proven fit."""
+    execution_evidence: Any,
+) -> None:
+    """Bind completed-step losses to the observed RunEvent stream for any resolved lane.
 
-    execution = plan.resolved_execution
-    if execution is None:  # pragma: no cover - caller restricts this helper to resolved training.
-        raise RunnerFailure(
-            "training success evidence requires a resolved execution",
-            taxonomy=FailureTaxonomy.UNSUPPORTED_CONFIGURATION,
-            stage=StageMarker.process_start,
-        )
-    if execution_evidence is None:
-        raise RunnerFailure(
-            "resolved training returned without trainer execution evidence",
-            taxonomy=FailureTaxonomy.UPDATE_FAILURE,
-            stage=StageMarker.optimizer_step,
-        )
-    if (
-        execution.schedule.max_steps is not None
-        and execution_evidence.completed_optimizer_steps != execution.schedule.max_steps
-    ):
-        raise RunnerFailure(
-            "completed optimizer steps do not match the sealed schedule",
-            taxonomy=FailureTaxonomy.OPTIMIZER_FAILURE,
-            stage=StageMarker.optimizer_step,
-        )
+    Requires exactly one real optimizer_created stage event followed by one finite-loss metric
+    event per completed optimizer step, matching execution_evidence.step_losses verbatim.
+    """
     optimizer_events = [
         event
         for event in events
@@ -450,6 +426,42 @@ def validate_training_success_evidence(
             taxonomy=FailureTaxonomy.LOSS_EVIDENCE_FAILURE,
             stage=StageMarker.loss,
         )
+
+
+def validate_training_success_evidence(
+    plan: RunPlan,
+    run_id: str,
+    events: Sequence[RunEvent],
+    produced: Sequence[ProducedArtifact],
+    artifacts: Sequence[ArtifactManifest],
+    execution_evidence: TrainingExecutionEvidence | None,
+    measured_peak: MemoryMetrics | None,
+) -> TrainingSuccessEvidence:
+    """Reconcile every resolved-training success gate before terminal PASS or proven fit."""
+
+    execution = plan.resolved_execution
+    if execution is None:  # pragma: no cover - caller restricts this helper to resolved training.
+        raise RunnerFailure(
+            "training success evidence requires a resolved execution",
+            taxonomy=FailureTaxonomy.UNSUPPORTED_CONFIGURATION,
+            stage=StageMarker.process_start,
+        )
+    if execution_evidence is None:
+        raise RunnerFailure(
+            "resolved training returned without trainer execution evidence",
+            taxonomy=FailureTaxonomy.UPDATE_FAILURE,
+            stage=StageMarker.optimizer_step,
+        )
+    if (
+        execution.schedule.max_steps is not None
+        and execution_evidence.completed_optimizer_steps != execution.schedule.max_steps
+    ):
+        raise RunnerFailure(
+            "completed optimizer steps do not match the sealed schedule",
+            taxonomy=FailureTaxonomy.OPTIMIZER_FAILURE,
+            stage=StageMarker.optimizer_step,
+        )
+    validate_step_event_binding(events, execution_evidence)
 
     from corpus_studio.platform.execution_config import (  # noqa: PLC0415
         ExecutionConfigurationError,
@@ -636,6 +648,8 @@ def validate_preference_success_evidence(
     proposed: PreferenceSuccessEvidence | None,
     produced: Sequence[ProducedArtifact],
     measured_peak: MemoryMetrics | None,
+    *,
+    events: Sequence[RunEvent] | None = None,
 ) -> PreferenceSuccessEvidence:
     """Independently re-verify a preference (DPO) runner's PROPOSED adapter success before terminal PASS.
 
@@ -688,6 +702,8 @@ def validate_preference_success_evidence(
             taxonomy=FailureTaxonomy.ARTIFACT_FAILURE,
             stage=StageMarker.export,
         )
+    if events is not None:
+        validate_step_event_binding(events, proposed.execution)
     return proposed.model_copy(update={"measured_peak": measured_peak})
 
 
@@ -696,6 +712,8 @@ def validate_reward_success_evidence(
     proposed: RewardSuccessEvidence | None,
     produced: Sequence[ProducedArtifact],
     measured_peak: MemoryMetrics | None,
+    *,
+    events: Sequence[RunEvent] | None = None,
 ) -> RewardSuccessEvidence:
     """Independently re-verify a reward-model runner's PROPOSED adapter success before terminal PASS - the
     SEQ_CLS sibling of :func:`validate_preference_success_evidence`. A reward model exports the same PEFT
@@ -750,6 +768,8 @@ def validate_reward_success_evidence(
             taxonomy=FailureTaxonomy.ARTIFACT_FAILURE,
             stage=StageMarker.export,
         )
+    if events is not None:
+        validate_step_event_binding(events, proposed.execution)
     return proposed.model_copy(update={"measured_peak": measured_peak})
 
 
@@ -758,6 +778,8 @@ def validate_rollout_success_evidence(
     proposed: RolloutSuccessEvidence | None,
     produced: Sequence[ProducedArtifact],
     measured_peak: MemoryMetrics | None,
+    *,
+    events: Sequence[RunEvent] | None = None,
 ) -> RolloutSuccessEvidence:
     """Independently re-verify an on-policy RL runner's PROPOSED policy-adapter success before terminal PASS
     - the GRPO sibling of :func:`validate_reward_success_evidence`. On-policy RL exports a CAUSAL_LM policy
@@ -812,6 +834,8 @@ def validate_rollout_success_evidence(
             taxonomy=FailureTaxonomy.ARTIFACT_FAILURE,
             stage=StageMarker.export,
         )
+    if events is not None:
+        validate_step_event_binding(events, proposed.execution)
     return proposed.model_copy(update={"measured_peak": measured_peak})
 
 
@@ -820,6 +844,8 @@ def validate_pretraining_success_evidence(
     proposed: PretrainingSuccessEvidence | None,
     produced: Sequence[ProducedArtifact],
     measured_peak: MemoryMetrics | None,
+    *,
+    events: Sequence[RunEvent] | None = None,
 ) -> PretrainingSuccessEvidence:
     """Independently re-verify a pretraining runner's PROPOSED full-model success before terminal PASS.
 
@@ -876,6 +902,8 @@ def validate_pretraining_success_evidence(
             taxonomy=FailureTaxonomy.ARTIFACT_FAILURE,
             stage=StageMarker.export,
         )
+    if events is not None:
+        validate_step_event_binding(events, proposed.execution)
     return proposed.model_copy(update={"measured_peak": measured_peak})
 
 
@@ -884,6 +912,8 @@ def validate_full_finetune_success_evidence(
     proposed: PretrainingSuccessEvidence | None,
     produced: Sequence[ProducedArtifact],
     measured_peak: MemoryMetrics | None,
+    *,
+    events: Sequence[RunEvent] | None = None,
 ) -> PretrainingSuccessEvidence:
     """Independently re-verify a full-parameter SFT runner's PROPOSED full-model success before terminal
     PASS - the full-model sibling of :func:`validate_pretraining_success_evidence`. Full-parameter SFT emits
@@ -935,6 +965,8 @@ def validate_full_finetune_success_evidence(
             taxonomy=FailureTaxonomy.ARTIFACT_FAILURE,
             stage=StageMarker.export,
         )
+    if events is not None:
+        validate_step_event_binding(events, proposed.execution)
     return proposed.model_copy(update={"measured_peak": measured_peak})
 
 
@@ -1187,6 +1219,7 @@ def execute_run(
                 ctx.pretraining_success_evidence,
                 produced,
                 ctx.measured_peak,
+                events=events,
             )
         if plan.resolved_preference_execution is not None:
             preference_success_evidence = validate_preference_success_evidence(
@@ -1194,6 +1227,7 @@ def execute_run(
                 ctx.preference_success_evidence,
                 produced,
                 ctx.measured_peak,
+                events=events,
             )
         if plan.resolved_full_finetune_execution is not None:
             full_finetune_success_evidence = validate_full_finetune_success_evidence(
@@ -1201,6 +1235,7 @@ def execute_run(
                 ctx.full_finetune_success_evidence,
                 produced,
                 ctx.measured_peak,
+                events=events,
             )
         if plan.resolved_reward_execution is not None:
             reward_success_evidence = validate_reward_success_evidence(
@@ -1208,6 +1243,7 @@ def execute_run(
                 ctx.reward_success_evidence,
                 produced,
                 ctx.measured_peak,
+                events=events,
             )
         if plan.resolved_rollout_execution is not None:
             rollout_success_evidence = validate_rollout_success_evidence(
@@ -1215,6 +1251,7 @@ def execute_run(
                 ctx.rollout_success_evidence,
                 produced,
                 ctx.measured_peak,
+                events=events,
             )
         if record_dir is not None:
             try:

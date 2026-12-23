@@ -553,7 +553,7 @@ def test_admission_records_the_pinned_identity_before_the_dataset_is_read(tmp_pa
     plan = _sealed_plan(tmp_path, "preference", tokenizer_revision="b" * 40)
     execution = plan.resolved_preference_execution
 
-    def _fake_run_preference(execution, *, dataset, output_dir=None, stage_callback=None):
+    def _fake_run_preference(execution, *, dataset, output_dir=None, stage_callback=None, step_callback=None, should_cancel=None):
         raise preference_worker.PreferenceWorkerError("stopped after admission")
 
     monkeypatch.setattr(preference_worker, "run_preference", _fake_run_preference)
@@ -623,7 +623,7 @@ def test_worker_loader_refusals_keep_the_sft_taxonomy_and_stream_their_stages(
     monkeypatch.chdir(tmp_path)
     plan = _sealed_plan(tmp_path, "preference")
 
-    def _fake_run_preference(execution, *, dataset, output_dir=None, stage_callback=None):
+    def _fake_run_preference(execution, *, dataset, output_dir=None, stage_callback=None, step_callback=None, should_cancel=None):
         stage_callback("tokenizer_load", "loaded and verified the sealed tokenizer")
         stage_callback("precision_verified", "observed nf4 base storage")
         stage_callback("tokenizer_loadd", "a typo must surface")
@@ -668,7 +668,7 @@ def test_the_full_parameter_runner_takes_cpu_toy_only_from_the_seal(tmp_path, mo
 
     assert result.manifest.state == "failed"
     # no runner cpu_toy flag; the coverage callback records the #861 token-coverage evidence
-    assert set(received) == {"dataset", "output_dir", "stage_callback", "coverage_callback"}
+    assert set(received) == {"dataset", "output_dir", "stage_callback", "step_callback", "should_cancel", "coverage_callback"}
     assert not hasattr(build_lane_runner("full_finetune"), "cpu_toy")
     assert callable(received["stage_callback"])
 

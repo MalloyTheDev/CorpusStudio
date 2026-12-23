@@ -276,6 +276,8 @@ def run_full_finetune(  # pragma: no cover - torch/transformers integration; pro
     output_dir: str | None = None,
     stage_callback: StageFn | None = None,
     coverage_callback: CoverageCallback | None = None,
+    step_callback: Callable[[int, float], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> FullFinetuneRunResult:
     """Load the sealed tokenizer, run the full-content SFT preflight over every verified row, then load the
     sealed base model at full precision (all parameters trainable), train full-parameter via the HF
@@ -420,15 +422,35 @@ def run_full_finetune(  # pragma: no cover - torch/transformers integration; pro
         _trainable_mapping(), torch, stage=StageMarker.optimizer_step
     )
 
+    from corpus_studio.training.trainer import WorkerCancelledError  # noqa: PLC0415
+
+    emitted_optimizer = False
+
     class _EvidenceCallback(TrainerCallback):  # type: ignore[misc]
         def on_train_begin(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
-            tracker.on_train_begin(kwargs.get("optimizer"))
+            nonlocal emitted_optimizer
+            opt = kwargs.get("optimizer")
+            tracker.on_train_begin(opt)
+            if opt is not None and not emitted_optimizer:
+                emitted_optimizer = True
+                _stage("optimizer_created", f"optimizer initialized ({type(opt).__name__})")
 
         def on_step_end(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
             tracker.on_step_end(int(state.global_step), kwargs.get("optimizer"))
+            if should_cancel is not None and should_cancel():
+                control.should_training_stop = True
+                raise WorkerCancelledError("run cancelled by operator")
 
         def on_log(self, args: Any, state: Any, control: Any, logs: Any = None, **kwargs: Any) -> None:
-            tracker.on_log(int(state.global_step), logs)
+            step = int(state.global_step)
+            tracker.on_log(step, logs)
+            if (
+                step_callback is not None
+                and step > 0
+                and isinstance(logs, dict)
+                and isinstance(logs.get("loss"), (int, float))
+            ):
+                step_callback(step, float(logs["loss"]))
 
     arguments = TrainingArguments(
         output_dir=str(out),

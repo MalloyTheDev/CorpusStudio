@@ -27,6 +27,7 @@ GPU run). Only the small pure helper is base-gate tested."""
 from __future__ import annotations
 
 import types
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -73,6 +74,8 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
     dataset: VerifiedDataset,
     output_dir: str | None = None,
     stage_callback: StageFn | None = None,
+    step_callback: Callable[[int, float], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> RolloutRunResult:
     """Load the sealed nf4 policy (+ LoRA) and the provenance-bound served reward model, format the sealed
     chat prompts, hold out a deterministic seeded split, train via ``run_rollout_training`` (GRPO), assemble
@@ -316,6 +319,7 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
     max_steps = concrete_rollout_max_steps(execution, len(train_prompts))
     tracker = RolloutExecutionTracker(expected_steps=max_steps, gradients=gradient_tracker)
     tracker.on_train_begin(optimizer)
+    _stage("optimizer_created", f"optimizer initialized ({type(optimizer).__name__})")
 
     # --- train via the GRPO primitive (generation, reward scoring and updates all under the sealed kernel;
     # a context failure propagates unwrapped) ---
@@ -345,6 +349,9 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
                 gradient_accumulation_steps=execution.batching.fallback_grad_accumulation_steps or 1,
                 max_grad_norm=opt.max_grad_norm,
                 optimizer=optimizer,
+                stage_callback=_stage,
+                step_callback=step_callback,
+                should_cancel=should_cancel,
             )
         except TrainerError as exc:
             raise RolloutWorkerError(
