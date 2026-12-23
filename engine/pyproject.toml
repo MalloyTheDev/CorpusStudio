@@ -13,8 +13,7 @@ license = { text = "MIT" }
 authors = [{ name = "MalloyTheDev" }]
 dependencies = [
     "pydantic>=2.0",
-    "typer>=0.12",
-    "orjson>=3.10"
+    "typer>=0.12"
 ]
 
 [project.optional-dependencies]
@@ -34,7 +33,19 @@ dev = [
     "wheel>=0.43",
     # Installed in dev/CI so the optional Parquet round-trip is actually exercised
     # (it is a runtime *optional* extra for users — see `parquet` below).
-    "pyarrow>=15"
+    "pyarrow>=15",
+    # Installed in dev/CI so the optional orjson JSONL path is exercised (runtime optional: see
+    # `fast` below). It stays here while the orjson advisories in #1001 are open, so the dev
+    # dependency audit keeps reporting them.
+    "orjson>=3.10"
+]
+
+# Optional JSONL parsing accelerator. orjson is imported only when present
+# (corpus_studio/importers/jsonl_importer.py) and the stdlib json parser is used otherwise, with the
+# same results for the inputs described there. It is also installed by `dev`, so CI exercises the orjson path.
+# `pip install corpus-studio-engine[fast]`.
+fast = [
+    "orjson>=3.10"
 ]
 # Optional exact tokenizers. The engine stays dependency-light by default (a
 # Unicode-aware heuristic estimates token counts). Installing `tokenizer` lets
