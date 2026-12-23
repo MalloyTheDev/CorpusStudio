@@ -27,6 +27,7 @@ GPU run). Only the small pure helper is base-gate tested."""
 from __future__ import annotations
 
 import types
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -246,24 +247,23 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
 
     truncation_allowed = view.truncation_allowed
 
-    def _reward_scorer(prompt: str, completion: str) -> float:
-        ids = reward_tokenizer(prompt + completion, add_special_tokens=False)["input_ids"]
-        # The served reward model may use a DIFFERENT tokenizer than the policy, so prompt+completion can
-        # exceed the policy's seq_len. Silently slicing to [:seq_len] would score a partial (or prompt-only)
-        # rollout while the evidence claims the full completion was scored - refuse unless truncation is sealed.
-        if len(ids) > seq_len:
-            if not truncation_allowed:
-                raise RolloutWorkerError(
-                    f"the reward tokenizer encodes prompt+completion to {len(ids)} tokens, beyond the sealed "
-                    f"seq_len={seq_len}, and the plan seals truncation_allowed=False; refusing to score a "
-                    f"silently-truncated rollout (raise the sequence window or seal a truncation policy)."
-                )
-            ids = ids[:seq_len]
-        if not ids:
-            return 0.0
+    def _score_branch(ids: list[int], content_len: int) -> float:
         with torch.no_grad():
-            score = _score_reward_branch(reward_backbone, reward_score_head, ids, len(ids), reward_device)
-        return float(score)
+            return float(
+                _score_reward_branch(
+                    reward_backbone, reward_score_head, ids, content_len, reward_device
+                )
+            )
+
+    _reward_scorer = build_rollout_reward_scorer(
+        rows,
+        prompts,
+        reward_tokenizer,
+        _score_branch,
+        seq_len=seq_len,
+        max_prompt_length=max_prompt_length,
+        truncation_allowed=truncation_allowed,
+    )
 
     # --- policy: nf4 CAUSAL_LM base + LoRA adapter from the sealed adapter spec (bias-free reference) ---
     policy = load_sealed_model(
@@ -433,3 +433,119 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
             kl_bound=kl_bound,
         ),
     )
+
+
+def format_reward_prompt_for_row(row: Mapping[str, Any], reward_tokenizer: Any) -> str:
+    """Render a rollout prompt row with the REWARD tokenizer's chat template (add_generation_prompt=True)
+    so the served reward model sees the exact prompt framing it was trained on, even when the reward
+    model uses a different tokenizer or chat template than the policy."""
+    messages = row.get("messages")
+    if not messages:
+        raise RolloutWorkerError("each rollout prompt row requires a non-empty 'messages' list")
+    if reward_tokenizer is not None and getattr(reward_tokenizer, "chat_template", None):
+        try:
+            return str(
+                reward_tokenizer.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - normalize third-party template exceptions.
+            raise RolloutWorkerError(
+                f"the reward tokenizer chat template failed: {exc}"
+            ) from exc
+    # Base tokenizers without a chat template match format_preference_pair's raw-prompt fallback.
+    if len(messages) == 1 and isinstance(messages[0], Mapping):
+        return str(messages[0].get("content", "")).strip()
+    return "\n".join(str(m.get("content", "")).strip() for m in messages if isinstance(m, Mapping))
+
+
+def encode_rollout_for_reward_scoring(
+    reward_tokenizer: Any,
+    reward_prompt: str,
+    completion: str,
+    *,
+    seq_len: int,
+    max_prompt_length: int | None = None,
+    truncation_allowed: bool = False,
+) -> tuple[list[int], int]:
+    """Encode (reward_prompt, completion) with the exact preference-branch encoder used in reward
+    training and held-out eval (trailing EOS appended, pooled at content_len)."""
+    from corpus_studio.training.trainer import TrainerError, _encode_preference_branch
+
+    if getattr(reward_tokenizer, "eos_token_id", None) is None:
+        raise RolloutWorkerError("reward scoring requires the reward tokenizer to define eos_token_id")
+    if getattr(reward_tokenizer, "pad_token_id", None) is None:
+        raise RolloutWorkerError("reward scoring requires the reward tokenizer to define pad_token_id")
+
+    prompt_ids = reward_tokenizer(reward_prompt, add_special_tokens=False)["input_ids"]
+    if not truncation_allowed and max_prompt_length is not None and len(prompt_ids) > max_prompt_length:
+        raise RolloutWorkerError(
+            f"the reward tokenizer encodes the prompt to {len(prompt_ids)} tokens, beyond the sealed "
+            f"max_prompt_length={max_prompt_length}, and the plan seals truncation_allowed=False"
+        )
+    effective_prompt_len = (
+        min(len(prompt_ids), max_prompt_length) if max_prompt_length is not None else len(prompt_ids)
+    )
+    response_body = reward_tokenizer(completion, add_special_tokens=False)["input_ids"]
+    total_len = effective_prompt_len + len(response_body) + 1  # +1 for trailing EOS
+    if not truncation_allowed and total_len > seq_len:
+        raise RolloutWorkerError(
+            f"the reward tokenizer encodes prompt+completion+eos to {total_len} tokens, beyond the "
+            f"sealed seq_len={seq_len}, and the plan seals truncation_allowed=False; refusing to "
+            "score a silently-truncated rollout (raise the sequence window or seal a truncation policy)."
+        )
+    try:
+        ids, _labels, content_len = _encode_preference_branch(
+            reward_tokenizer,
+            reward_prompt,
+            completion,
+            seq_len,
+            max_prompt_length=max_prompt_length,
+            score_eos=True,
+        )
+    except TrainerError as exc:
+        raise RolloutWorkerError(f"reward branch encoding failed: {exc}") from exc
+    return ids, content_len
+
+
+def build_rollout_reward_scorer(
+    rows: Sequence[Mapping[str, Any]],
+    policy_prompts: Sequence[str],
+    reward_tokenizer: Any,
+    score_branch: Callable[[list[int], int], float],
+    *,
+    seq_len: int,
+    max_prompt_length: int | None = None,
+    truncation_allowed: bool = False,
+) -> Callable[[str, str], float]:
+    """Build the GRPO rollout reward scorer closure used by both run_rollout_training and
+    evaluate_rollout_reward, matching reward training's template and trailing-EOS pooling."""
+    if len(rows) != len(policy_prompts):
+        raise RolloutWorkerError(
+            f"rows ({len(rows)}) and policy_prompts ({len(policy_prompts)}) length mismatch"
+        )
+    reward_prompt_by_policy_prompt: dict[str, str] = {}
+    for row, policy_prompt in zip(rows, policy_prompts, strict=True):
+        reward_prompt_by_policy_prompt[policy_prompt] = format_reward_prompt_for_row(
+            row, reward_tokenizer
+        )
+
+    def _reward_scorer(policy_prompt: str, completion: str) -> float:
+        reward_prompt = reward_prompt_by_policy_prompt.get(policy_prompt)
+        if reward_prompt is None:
+            raise RolloutWorkerError(
+                "cannot map policy prompt back to its source row for reward-template rendering"
+            )
+        ids, content_len = encode_rollout_for_reward_scoring(
+            reward_tokenizer,
+            reward_prompt,
+            completion,
+            seq_len=seq_len,
+            max_prompt_length=max_prompt_length,
+            truncation_allowed=truncation_allowed,
+        )
+        if content_len <= 0:
+            return 0.0
+        return float(score_branch(ids, content_len))
+
+    return _reward_scorer

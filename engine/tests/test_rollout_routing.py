@@ -259,3 +259,124 @@ def test_rollout_runner_refuses_a_changed_dataset_before_dispatch(monkeypatch, t
         RolloutRunner(memory_sampler=lambda: None).run(ctx)  # type: ignore[arg-type]
     assert refused.value.taxonomy == FailureTaxonomy.UNSUPPORTED_CONFIGURATION
     assert refused.value.stage == StageMarker.dataset_verification
+
+
+# --- #883: GRPO reward scorer matches reward-training template and trailing-EOS pooling --------------
+
+
+class _CharTok:
+    def __init__(self, *, eos_id: int, prefix: str, gen_tag: str) -> None:
+        self.eos_token = chr(eos_id)
+        self.eos_token_id = eos_id
+        self.pad_token_id = eos_id
+        self.chat_template = "custom"
+        self._prefix = prefix
+        self._gen_tag = gen_tag
+
+    def __call__(self, text: str, add_special_tokens: bool = False) -> dict[str, list[int]]:
+        del add_special_tokens
+        return {"input_ids": [ord(c) for c in text]}
+
+    def apply_chat_template(
+        self,
+        msgs: list[dict[str, str]],
+        tokenize: bool = False,
+        add_generation_prompt: bool = False,
+    ) -> str:
+        del tokenize
+        body = "".join(f"{self._prefix}<{m['role']}>{m['content']}" for m in msgs)
+        return body + (self._gen_tag if add_generation_prompt else "")
+
+
+def test_grpo_reward_scorer_matches_reward_training_ids_same_base() -> None:
+    from corpus_studio.training.rollout_worker import build_rollout_reward_scorer
+    from corpus_studio.training.trainer import (
+        _encode_preference_branch,
+        format_preference_pair,
+        format_rollout_prompt,
+    )
+
+    tok = _CharTok(eos_id=3, prefix="", gen_tag="<gen>")
+    row = {"messages": [{"role": "user", "content": "q0"}]}
+    completion = "good answer"
+
+    # Reward training / held-out eval encoding
+    pair = format_preference_pair({"prompt": "q0", "chosen": completion, "rejected": "bad"}, tok)
+    train_ids, _labels, train_len = _encode_preference_branch(
+        tok, pair["prompt"], pair["chosen"], 128, max_prompt_length=64, score_eos=True
+    )
+
+    # GRPO serving encoding via build_rollout_reward_scorer
+    policy_prompt = format_rollout_prompt(row, tok)
+    seen: list[tuple[list[int], int]] = []
+
+    def _spy(ids: list[int], content_len: int) -> float:
+        seen.append((ids, content_len))
+        return 1.25
+
+    scorer = build_rollout_reward_scorer(
+        [row], [policy_prompt], tok, _spy, seq_len=128, max_prompt_length=64
+    )
+    score = scorer(policy_prompt, completion)
+    assert score == pytest.approx(1.25)
+    assert len(seen) == 1
+    served_ids, served_len = seen[0]
+    assert served_ids == train_ids
+    assert served_len == train_len
+    assert served_ids[served_len - 1] == tok.eos_token_id
+
+
+def test_grpo_reward_scorer_uses_reward_template_when_policy_and_reward_differ() -> None:
+    from corpus_studio.training.rollout_worker import build_rollout_reward_scorer
+    from corpus_studio.training.trainer import (
+        _encode_preference_branch,
+        format_preference_pair,
+        format_rollout_prompt,
+    )
+
+    policy_tok = _CharTok(eos_id=2, prefix="[POL]", gen_tag="<pol_gen>")
+    reward_tok = _CharTok(eos_id=3, prefix="[REW]", gen_tag="<rew_gen>")
+    row = {"messages": [{"role": "user", "content": "explain gravity"}]}
+    completion = "masses attract"
+
+    pair = format_preference_pair(
+        {"prompt": "explain gravity", "chosen": completion, "rejected": "nope"}, reward_tok
+    )
+    train_ids, _labels, train_len = _encode_preference_branch(
+        reward_tok, pair["prompt"], pair["chosen"], 128, max_prompt_length=64, score_eos=True
+    )
+
+    policy_prompt = format_rollout_prompt(row, policy_tok)
+    assert "[POL]" in policy_prompt and "[REW]" not in policy_prompt
+
+    seen: list[tuple[list[int], int]] = []
+    scorer = build_rollout_reward_scorer(
+        [row],
+        [policy_prompt],
+        reward_tok,
+        lambda ids, n: (seen.append((ids, n)), 0.75)[1],
+        seq_len=128,
+        max_prompt_length=64,
+    )
+    assert scorer(policy_prompt, completion) == pytest.approx(0.75)
+    served_ids, served_len = seen[0]
+    assert served_ids == train_ids
+    assert served_len == train_len
+    assert served_ids[served_len - 1] == reward_tok.eos_token_id
+
+
+def test_grpo_reward_scorer_refuses_overflow_when_truncation_disallowed() -> None:
+    from corpus_studio.training.rollout_worker import (
+        RolloutWorkerError,
+        build_rollout_reward_scorer,
+    )
+    from corpus_studio.training.trainer import format_rollout_prompt
+
+    tok = _CharTok(eos_id=3, prefix="", gen_tag="<gen>")
+    row = {"messages": [{"role": "user", "content": "hello"}]}
+    policy_prompt = format_rollout_prompt(row, tok)
+    scorer = build_rollout_reward_scorer(
+        [row], [policy_prompt], tok, lambda ids, n: 0.0, seq_len=10, truncation_allowed=False
+    )
+    with pytest.raises(RolloutWorkerError, match="truncation_allowed=False"):
+        scorer(policy_prompt, "a completion that exceeds ten tokens")
