@@ -109,31 +109,50 @@ def quality_gate(
 
 def leakage_gate(report: SplitLeakageReport, scope: GateScope = GateScope.SPLIT) -> GateResult:
     leaked = report.rows_shared_across_splits
-    status = GateStatus.BLOCK if leaked > 0 else GateStatus.PASS
-    # SplitLeakage carries no row ids, so keep `affected` empty (row-id typed,
-    # like the other gates) and surface sample text in the message instead.
+    leaked_groups = report.leaked_group_keys_count
+    status = GateStatus.BLOCK if (leaked > 0 or leaked_groups > 0) else GateStatus.PASS
     samples = "; ".join(leak.sample for leak in report.leaks[:2])
-    message = (
-        "No leakage across splits."
-        if status == GateStatus.PASS
-        else f"{leaked} duplicate/near-duplicate row(s) leak across splits"
-        + (f" (e.g. {samples})" if samples else "")
-        + "."
-    )
+    group_samples = ", ".join(item.group_value for item in report.leaked_group_keys[:3])
+    if status == GateStatus.PASS:
+        message = f"No leakage across splits. {report.group_check_note}"
+    else:
+        parts: list[str] = []
+        if leaked > 0:
+            parts.append(
+                f"{leaked} duplicate/near-duplicate row(s) leak across splits"
+                + (f" (e.g. {samples})" if samples else "")
+            )
+        if leaked_groups > 0:
+            parts.append(
+                f"{leaked_groups} group(s) on {report.group_key!r} cross split boundaries"
+                + (f" (e.g. {group_samples})" if group_samples else "")
+            )
+        message = "; ".join(parts) + "."
+        if report.group_check_performed and report.rows_without_group_key:
+            message += " " + report.group_check_note
+    observed = f"{leaked} row(s) shared across splits in {report.leaked_group_count} group(s)"
+    if report.group_check_performed:
+        observed += f"; {leaked_groups} group key(s) crossing splits on {report.group_key!r}"
+        if report.rows_without_group_key:
+            observed += (
+                f"; {report.rows_without_group_key} row(s) had no usable group key and "
+                "were not checked for group leakage"
+            )
+    else:
+        observed += "; group-key leakage not checked"
     return GateResult(
         gate_id="leakage",
         name="Train/validation/test leakage",
         scope=scope,
         status=status,
-        observed=f"{leaked} row(s) shared across splits in {report.leaked_group_count} group(s)",
-        expected="0 rows shared across splits",
+        observed=observed,
+        expected="0 rows or group keys shared across splits",
         affected=[],
         message=message,
         repair=None
         if status == GateStatus.PASS
-        else "Deduplicate before splitting so copies do not span train and test.",
+        else "Deduplicate or use grouped splitting (--group-by) so copies and groups do not span splits.",
     )
-
 
 def pii_gate(
     report: QualityReport,

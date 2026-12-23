@@ -487,6 +487,13 @@ export type KlTarget = number | null;
 export type TrustRemoteCode6 = false;
 export type UseSafetensors5 = true;
 export type Seed6 = number;
+export type AssignmentDigest = string;
+export type ContractVersion14 = "1.0.0";
+export type GroupCounts = {
+  [k: string]: number;
+} | null;
+export type GroupKey = string | null;
+export type Seed7 = number;
 export type TaskType =
   | "sft"
   | "pretraining"
@@ -540,6 +547,7 @@ export interface RunPlan {
   resolved_rollout_execution?: ResolvedRolloutExecutionConfiguration | null;
   seed?: Seed6;
   sequence: SequenceSpec;
+  split_manifest?: SplitManifest | null;
   task_type: TaskType;
   training_config_snapshot?: TrainingConfigSnapshot;
 }
@@ -1390,6 +1398,28 @@ export interface StabilityController {
   entropy_bonus?: EntropyBonus;
   kl_coefficient: KlCoefficient;
   kl_target?: KlTarget;
+}
+/**
+ * Sealable dataset split manifest recording group-aware split provenance (#955).
+ */
+export interface SplitManifest {
+  achieved_ratios: AchievedRatios;
+  assignment_digest: AssignmentDigest;
+  contract_version?: ContractVersion14;
+  group_counts?: GroupCounts;
+  group_key?: GroupKey;
+  row_counts: RowCounts;
+  seed: Seed7;
+  target_ratios: TargetRatios;
+}
+export interface AchievedRatios {
+  [k: string]: number;
+}
+export interface RowCounts {
+  [k: string]: number;
+}
+export interface TargetRatios {
+  [k: string]: number;
 }
 export interface TrainingConfigSnapshot {
   [k: string]: unknown;
