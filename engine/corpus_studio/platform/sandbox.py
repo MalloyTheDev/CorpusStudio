@@ -19,6 +19,7 @@ labelled as such.
 from __future__ import annotations
 
 import os
+import posixpath
 import shutil
 import sys
 from collections.abc import Callable
@@ -32,6 +33,83 @@ SANDBOX_BACKENDS: tuple[str, ...] = ("bubblewrap", "unshare")
 
 class SandboxUnavailableError(RuntimeError):
     """This host cannot provide a sandbox, so untrusted custom code must not run (fail-closed)."""
+
+
+# A writable bind at or below one of these would hand untrusted code a writable system tree.
+_PROTECTED_SUBTREES: tuple[str, ...] = (
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/libx32",
+    "/proc",
+    "/sbin",
+    "/sys",
+    "/usr",
+)
+# Top-level directories that may hold a run-scoped directory BELOW them (for example
+# /home/<user>/project/run or /var/tmp/run) but must never be bound writable themselves.
+_PROTECTED_EXACT: tuple[str, ...] = (
+    "/",
+    "/home",
+    "/media",
+    "/mnt",
+    "/opt",
+    "/root",
+    "/run",
+    "/srv",
+    "/tmp",
+    "/var",
+)
+
+
+def _is_normalized_absolute(path: str) -> bool:
+    return (
+        path.startswith("/")
+        and not path.startswith("//")
+        and "\x00" not in path
+        and ".." not in path.split("/")
+        and posixpath.normpath(path) == path
+    )
+
+
+def _protected_reason(path: str) -> str | None:
+    if path in _PROTECTED_EXACT:
+        return "it is the root or a top-level system directory"
+    for tree in _PROTECTED_SUBTREES:
+        if path == tree or path.startswith(tree + "/"):
+            return f"it is inside the system tree {tree}"
+    return None
+
+
+def check_sandbox_paths(policy: SandboxPolicy) -> None:
+    """Refuse (fail-closed) a policy whose binds could undo the containment it promises.
+
+    A writable path must be absolute and normalized (no ``..``, no trailing or doubled slash) and must
+    not be ``/``, a top-level system directory, or anything inside a system tree such as ``/usr`` or
+    ``/etc`` - otherwise ``--bind`` would re-open the read-only root. The check is applied to the path
+    as given and to its resolved target, so a symlink into a system tree is refused too. A GPU device
+    must be a normalized path strictly below ``/dev``. Raises :class:`SandboxUnavailableError`."""
+
+    for path in policy.writable_paths:
+        if not _is_normalized_absolute(path):
+            raise SandboxUnavailableError(
+                f"refusing writable sandbox path {path!r}: it must be absolute and normalized"
+            )
+        for candidate in dict.fromkeys((path, posixpath.realpath(path))):
+            reason = _protected_reason(candidate)
+            if reason is not None:
+                raise SandboxUnavailableError(
+                    f"refusing writable sandbox path {path!r}: {reason}"
+                )
+    for device in policy.gpu_devices:
+        if not _is_normalized_absolute(device) or not device.startswith("/dev/"):
+            raise SandboxUnavailableError(
+                f"refusing sandbox GPU device {device!r}: it must be a normalized path below /dev"
+            )
 
 
 @dataclass(frozen=True)
@@ -81,6 +159,7 @@ def _bwrap_argv(policy: SandboxPolicy, inner_argv: list[str]) -> list[str]:
         "--die-with-parent",  # do not outlive the supervisor
         "--new-session",  # own session: blocks TIOCSTI terminal-injection
         "--unshare-net",  # no network
+        "--unshare-pid",  # own PID namespace: cannot see or signal host processes
         "--unshare-ipc",
         "--unshare-uts",
     ]
@@ -107,9 +186,12 @@ def build_sandboxed_argv(
 ) -> list[str]:
     """Wrap ``inner_argv`` (the worker command) in the chosen backend's containment argv (no shell, a
     plain argv list). Refuses fail-closed when there is no runnable backend - untrusted code never runs
-    unconfined."""
+    unconfined - and when the policy's binds are unsafe (see :func:`check_sandbox_paths`)."""
     if not inner_argv:
         raise SandboxUnavailableError("no inner command to sandbox")
+    if backend in SANDBOX_BACKENDS:
+        # Same refusal for every backend, so whether a policy is accepted never depends on the host.
+        check_sandbox_paths(policy)
     if backend == "bubblewrap":
         return _bwrap_argv(policy, list(inner_argv))
     if backend == "unshare":
