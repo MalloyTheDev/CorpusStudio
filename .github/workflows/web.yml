@@ -176,6 +176,11 @@ jobs:
       - name: cargo check (src-tauri, locked)
         working-directory: apps/web/src-tauri
         run: cargo check --locked
+      - name: cargo test (src-tauri, locked)
+        # Runs the src-tauri unit tests, including the CSP checks on tauri.conf.json, which
+        # `cargo check` and `cargo clippy` compile but never execute.
+        working-directory: apps/web/src-tauri
+        run: cargo test --locked
       - name: cargo clippy (deny warnings)
         working-directory: apps/web/src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
