@@ -222,7 +222,8 @@ def test_nonfinite_judge_scores_are_unavailable_not_perfect():
         )
         assert report.unavailable_examples == 1
         assert report.results[0].notes == "scorer_error"
-        assert report.average_score == 0.0  # nothing measured; headline fallback until #890
+        assert report.average_score is None
+        assert report.average_score_unavailable_reason == "no measured examples"
 
 
 def test_run_evaluation_with_judge_scorer_sets_metric_and_rationale():

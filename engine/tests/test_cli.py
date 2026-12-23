@@ -356,6 +356,8 @@ def test_eval_run_command_uses_backend_and_writes_report_without_real_network(
             "tag": "basics",
             "examples": 1,
             "failed_examples": 0,
+            "measured_examples": 1,
+            "unavailable_examples": 0,
             "average_score": 100.0,
         }
     ]

@@ -45,7 +45,7 @@ class DatasetCardEvaluation(BaseModel):
     model: str
     dataset: str
     examples_tested: int
-    average_score: float
+    average_score: float | None
     failed_examples: int
     weak_tags: list[str] = Field(default_factory=list)
     source_report: str | None = None
@@ -256,7 +256,12 @@ def render_dataset_card_markdown(card: DatasetCard) -> str:
         lines.append(f"| Model | {evaluation.model} |")
         lines.append(f"| Dataset | {evaluation.dataset} |")
         lines.append(f"| Examples tested | {evaluation.examples_tested} |")
-        lines.append(f"| Average score | {evaluation.average_score} |")
+        average = (
+            evaluation.average_score
+            if evaluation.average_score is not None
+            else "unavailable"
+        )
+        lines.append(f"| Average score | {average} |")
         lines.append(f"| Failed examples | {evaluation.failed_examples} |")
         weak_tags = ", ".join(evaluation.weak_tags) if evaluation.weak_tags else "none"
         lines.append(f"| Weak tags | {weak_tags} |")
