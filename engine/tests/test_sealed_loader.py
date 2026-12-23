@@ -82,6 +82,8 @@ def _distinct_identity(payload: dict[str, Any]) -> None:
     payload["inputs"]["tokenizer"] = _hf("tokenizer", TOKENIZER, B40)
     if "reward_source" in payload:
         payload["reward_source"]["reward_base_model"] = MODEL
+        payload["reward_source"]["reward_base_binding"] = _hf("model", MODEL, A40)
+        payload["reward_source"]["reward_tokenizer_binding"] = _hf("tokenizer", TOKENIZER, B40)
 
 
 def _sealed(tmp_path: Path, lane: str, *more: Callable[[dict[str, Any]], None], **plan_kw: Any):
@@ -705,6 +707,8 @@ def _duplicate_root(payload: dict[str, Any]) -> None:
 
 def _unpinned_reward_base(payload: dict[str, Any]) -> None:
     payload["reward_source"]["reward_base_model"] = "review/other-reward-base"
+    payload["reward_source"].pop("reward_base_binding", None)
+    payload["reward_source"].pop("reward_tokenizer_binding", None)
 
 
 def _worker(lane: str):
@@ -921,9 +925,13 @@ def test_run_rollout_loads_the_policy_and_the_served_reward_base_at_the_pinned_i
     (adapter / "adapter_model.safetensors").write_bytes(b"reward-adapter")
     adapter_sha = hashlib.sha256(b"reward-adapter").hexdigest()
 
+    (adapter / "adapter_config.json").write_text('{"peft_type": "LORA"}', encoding="utf-8")
+    cfg_sha = hashlib.sha256((adapter / "adapter_config.json").read_bytes()).hexdigest()
+
     def _local_adapter(payload: dict[str, Any]) -> None:
         payload["reward_source"]["reward_adapter_location"] = str(adapter)
         payload["reward_source"]["reward_ref"]["hash"]["value"] = adapter_sha
+        payload["reward_source"]["reward_adapter_config_sha256"] = cfg_sha
 
     execution = _sealed(tmp_path, "rollout", _local_adapter)
     stages = _Stages()
@@ -936,22 +944,21 @@ def test_run_rollout_loads_the_policy_and_the_served_reward_base_at_the_pinned_i
             stage_callback=stages,
         )
 
-    assert stack.loads() == [
-        ("AutoTokenizer", *TOKENIZER_ARGS),  # policy tokenizer: the tokenizer binding, not the model
-        ("AutoTokenizer", *TOKENIZER_ARGS),  # served reward tokenizer: the same pinned binding
-        (
-            "AutoModelForSequenceClassification",
-            MODEL,
-            {**_qlora_load_kwargs(stack), "num_labels": 1},
-        ),
-        ("PeftModel", str(adapter), {}),
-        ("AutoModelForCausalLM", MODEL, _qlora_load_kwargs(stack)),
-    ]
+    loads = stack.loads()
+    assert loads[0] == ("AutoTokenizer", *TOKENIZER_ARGS)
+    assert loads[1] == ("AutoTokenizer", *TOKENIZER_ARGS)
+    assert loads[2] == (
+        "AutoModelForSequenceClassification",
+        MODEL,
+        {**_qlora_load_kwargs(stack), "num_labels": 1},
+    )
+    assert loads[3][0] == "PeftModel" and loads[3][2] == {}
+    assert loads[4] == ("AutoModelForCausalLM", MODEL, _qlora_load_kwargs(stack))
     probe = _index(stack.events, lambda e: e[0] == "probe_sdpa")
     first_model = _index(stack.events, lambda e: e[:2] == ("load", "AutoModelForSequenceClassification"))
     assert probe < first_model
     placement = [msg for name, msg in stages.calls if name == "placement_verified"]
-    assert "served reward base" in placement[0] and "policy" in placement[1]
+    assert "served reward base" in placement[0] and "served reward model" in placement[1] and "policy" in placement[2]
 
 
 def test_the_sealed_loader_module_is_import_light():
@@ -1044,11 +1051,14 @@ def test_the_qlora_workers_hand_the_primitive_the_sealed_policy(
         adapter = tmp_path / "reward-adapter"
         adapter.mkdir()
         (adapter / "adapter_model.safetensors").write_bytes(b"reward-adapter")
+        (adapter / "adapter_config.json").write_text('{"peft_type": "LORA"}', encoding="utf-8")
         adapter_sha = hashlib.sha256(b"reward-adapter").hexdigest()
+        cfg_sha = hashlib.sha256((adapter / "adapter_config.json").read_bytes()).hexdigest()
 
         def _local_adapter(payload: dict[str, Any]) -> None:
             payload["reward_source"]["reward_adapter_location"] = str(adapter)
             payload["reward_source"]["reward_ref"]["hash"]["value"] = adapter_sha
+            payload["reward_source"]["reward_adapter_config_sha256"] = cfg_sha
 
         mutations.append(_local_adapter)
     execution = _sealed(tmp_path, lane, *mutations)

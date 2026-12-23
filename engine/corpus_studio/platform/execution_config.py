@@ -865,7 +865,16 @@ def verify_execution_non_dataset_inputs(
     Every first-party lane that loads a sealed model and tokenizer calls this before dispatch.
     """
 
-    _verify_execution_input_bindings((config.inputs.model, config.inputs.tokenizer))
+    bindings: list[ExecutionInputBinding] = [config.inputs.model, config.inputs.tokenizer]
+    if (
+        isinstance(config, ResolvedRolloutExecutionConfiguration)
+        and config.reward_source.kind == "served_reward_model"
+    ):
+        if config.reward_source.reward_base_binding is not None:
+            bindings.append(config.reward_source.reward_base_binding)
+        if config.reward_source.reward_tokenizer_binding is not None:
+            bindings.append(config.reward_source.reward_tokenizer_binding)
+    _verify_execution_input_bindings(tuple(bindings))
 
 
 _LOADER_LANE_LABELS: dict[str, str] = {
@@ -1037,18 +1046,38 @@ def verify_loader_policy_supported(config: LoaderLaneExecution, *, lane: LoaderL
             f"first-party {label} loader lowers - refuse"
         )
 
-    if isinstance(config, ResolvedRolloutExecutionConfiguration):
-        # RewardSourceRef names the served reward base only by location; it carries no revision or
-        # digest of its own. The worker can load that base at a pinned identity only when it is the
-        # policy's own sealed base (the planner additionally requires the reward run's model and
-        # tokenizer bindings to equal the policy's).
-        reward_base = config.reward_source.reward_base_model
-        if reward_base != config.inputs.model.location:
+    if (
+        isinstance(config, ResolvedRolloutExecutionConfiguration)
+        and config.reward_source.kind == "served_reward_model"
+    ):
+        rs = config.reward_source
+        if rs.reward_base_binding is None or rs.reward_tokenizer_binding is None:
             raise ExecutionConfigurationError(
-                f"the served reward base {reward_base!r} has no pinned identity in the seal; the "
-                f"first-party {label} worker loads it only when it is the policy's pinned base "
-                f"{config.inputs.model.location!r} - refuse an unpinned reward model"
+                f"the served reward base {rs.reward_base_model!r} has no pinned identity in the seal "
+                "(missing reward_base_binding / reward_tokenizer_binding) - refuse an unpinned reward model"
             )
+        if rs.reward_base_model and rs.reward_base_model != rs.reward_base_binding.location:
+            raise ExecutionConfigurationError(
+                f"the served reward base {rs.reward_base_model!r} does not match its pinned "
+                f"reward_base_binding location {rs.reward_base_binding.location!r} - refuse"
+            )
+        for binding in (rs.reward_base_binding, rs.reward_tokenizer_binding):
+            if binding.source not in _LOWERABLE_INPUT_SOURCES:
+                raise ExecutionConfigurationError(
+                    f"the first-party {label} worker loads the sealed reward {binding.kind} from a "
+                    f"pinned Hugging Face commit or a digest-pinned local directory; source "
+                    f"{binding.source!r} has no loader lowering - refuse"
+                )
+            if binding.source == "huggingface" and not binding.resolved_revision:
+                raise ExecutionConfigurationError(
+                    f"the served reward {binding.kind} {binding.location!r} has no pinned Hugging Face "
+                    "resolved_revision - refuse an unpinned reward model"
+                )
+            if binding.source == "local_directory" and not binding.content_sha256:
+                raise ExecutionConfigurationError(
+                    f"the served reward {binding.kind} {binding.location!r} has no pinned local "
+                    "content_sha256 - refuse an unpinned reward model"
+                )
 
 
 def verify_execution_objective(

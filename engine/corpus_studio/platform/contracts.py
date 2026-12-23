@@ -4350,16 +4350,43 @@ class RewardSourceRef(ContractModel):
     reward_ref: Ref
     higher_is_better: bool = True
     reward_base_model: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    reward_base_binding: ExecutionInputBinding | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    reward_tokenizer_binding: ExecutionInputBinding | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     reward_adapter_location: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    reward_adapter_config_sha256: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     provenance_manifest_ref: Ref | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def _validate_reward_source(self) -> RewardSourceRef:
         if not _is_pinned_ref(self.reward_ref):
             raise ValueError("reward source reference must be hash-pinned")
+        if (self.reward_base_binding is None) != (self.reward_tokenizer_binding is None):
+            raise ValueError(
+                "reward_base_binding and reward_tokenizer_binding must be sealed together"
+            )
+        if self.reward_base_binding is not None:
+            if self.reward_base_binding.kind != "model":
+                raise ValueError("reward_base_binding must have kind='model'")
+            if self.reward_base_model and self.reward_base_model != self.reward_base_binding.location:
+                raise ValueError(
+                    "reward_base_model must match reward_base_binding.location when both are set"
+                )
+        if self.reward_tokenizer_binding is not None:
+            if self.reward_tokenizer_binding.kind != "tokenizer":
+                raise ValueError("reward_tokenizer_binding must have kind='tokenizer'")
+        if self.reward_adapter_config_sha256 is not None:
+            digest = self.reward_adapter_config_sha256
+            if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                raise ValueError("reward_adapter_config_sha256 must be a 64-char lowercase hex sha256")
         if self.kind == "served_reward_model":
             # A served reward model must carry enough to be RECONSTRUCTED + must prove its provenance.
-            if not self.reward_base_model:
+            if not self.reward_base_model and self.reward_base_binding is None:
                 raise ValueError(
                     "a served reward model must seal reward_base_model (to reconstruct the scorer)"
                 )

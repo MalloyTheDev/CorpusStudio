@@ -53,6 +53,7 @@ from corpus_studio.training.trainer import (
     probe_effective_attention_kernel,
     reassert_trainable_precision,
     verify_loaded_model_execution,
+    verify_eval_quantized_model_state,
     verify_local_inputs_after_load,
     verify_model_state_execution,
 )
@@ -346,6 +347,60 @@ def verify_sealed_adapter_precision(
         "precision_verified",
         f"observed {view.quantization_mode} base storage, {view.dequantization_dtype} dequantization, "
         f"and {view.master_weight_dtype} trainable master weights",
+    )
+
+
+def sealed_reward_loader_view(execution: ResolvedRolloutExecutionConfiguration) -> TrainRunConfig:
+    """Build a sealed loader view for the served reward base and tokenizer bindings (#925).
+
+    Carries the reward source's own pinned model and tokenizer bindings together with the lane's
+    sealed attention, placement, quantization, and loader policy. chat_template_sha256 is left
+    unset because execution.experience.chat_template_sha256 pins the policy prompt template, not
+    the served reward model's tokenizer template."""
+
+    rs = execution.reward_source
+    if rs.reward_base_binding is None or rs.reward_tokenizer_binding is None:
+        raise TrainerError(
+            "served reward source omitted reward_base_binding or reward_tokenizer_binding"
+        )
+    base_view = sealed_loader_view(execution)
+    return base_view.model_copy(
+        update={
+            "base_model": rs.reward_base_binding.location,
+            "model_revision": rs.reward_base_binding.resolved_revision,
+            "model_source": rs.reward_base_binding.source,
+            "model_content_sha256": rs.reward_base_binding.content_sha256,
+            "tokenizer_location": rs.reward_tokenizer_binding.location,
+            "tokenizer_revision": rs.reward_tokenizer_binding.resolved_revision,
+            "tokenizer_source": rs.reward_tokenizer_binding.source,
+            "tokenizer_content_sha256": rs.reward_tokenizer_binding.content_sha256,
+            "chat_template_sha256": None,
+        }
+    )
+
+
+def verify_sealed_eval_quantized_storage(
+    model: Any,
+    torch_module: Any,
+    view: TrainRunConfig,
+    *,
+    stage: StageFn,
+    linear4bit_type: type[Any] | None = None,
+    label: str = "served reward model",
+) -> None:
+    """Observe post-adapter placement, nf4 storage type, and dequantization dtype on a frozen eval model."""
+
+    verify_eval_quantized_model_state(
+        model, torch_module, view, quantize=True, linear4bit_type=linear4bit_type
+    )
+    stage(
+        "placement_verified",
+        f"observed post-adapter {label} placement on {(view.device_map or {}).get('', '')}",
+    )
+    stage(
+        "precision_verified",
+        f"observed {label} {view.quantization_mode} base storage and "
+        f"{view.dequantization_dtype} dequantization",
     )
 
 

@@ -1159,13 +1159,27 @@ def _resolve_reward_source(
         )
     except ExecutionConfigurationError as exc:
         raise PlannerError(f"cannot resolve the reward adapter location: {exc}") from exc
+    for binding in (reward_cfg.inputs.model, reward_cfg.inputs.tokenizer):
+        if binding.source == "huggingface" and not binding.resolved_revision:
+            raise PlannerError(
+                f"the reward source RunPlan carries an unpinned Hugging Face {binding.kind} binding "
+                f"({binding.location!r} has no resolved_revision)"
+            )
+        if binding.source in ("local_directory", "local_file") and not binding.content_sha256:
+            raise PlannerError(
+                f"the reward source RunPlan carries an unpinned local {binding.kind} binding "
+                f"({binding.location!r} has no content_sha256)"
+            )
     source = RewardSourceRef(
         kind="served_reward_model",
         reward_ref=Ref(
             id=f"reward-adapter-{adapter_sha256[:12]}", hash=HashRef(value=adapter_sha256)
         ),
         reward_base_model=reward_cfg.inputs.model.location,
+        reward_base_binding=reward_cfg.inputs.model,
+        reward_tokenizer_binding=reward_cfg.inputs.tokenizer,
         reward_adapter_location=adapter_location,
+        reward_adapter_config_sha256=manifest.reward_success_evidence.adapter_config_sha256,
         provenance_manifest_ref=Ref(
             id=f"reward-run-{manifest.run_id}", hash=HashRef(value=manifest_sha256)
         ),
@@ -1235,21 +1249,7 @@ def _resolve_rollout_execution(
     )
     stability = StabilityController(kl_coefficient=0.05, clip_range=0.2)
     policy = PolicyOptimizationSpec(algorithm="grpo", use_critic=False)
-    reward_source, reward_inputs = _resolve_reward_source(constraints)
-    # RewardSourceRef names the served reward base only by location (no revision or digest), so the worker
-    # can load it at a pinned identity only as the policy's own sealed base. Bind that here: the reward run
-    # must have trained on exactly the policy's model AND tokenizer bindings, or the plan is refused rather
-    # than sealing a reward model the worker would load at a different (unpinned) identity.
-    policy_inputs = ExecutionInputs.model_validate(shared_fields["inputs"])
-    if (reward_inputs.model, reward_inputs.tokenizer) != (
-        policy_inputs.model,
-        policy_inputs.tokenizer,
-    ):
-        raise PlannerError(
-            "the served reward model must share the policy's pinned model and tokenizer bindings "
-            f"(reward base {reward_inputs.model.location!r}, policy base "
-            f"{policy_inputs.model.location!r}) until RewardSourceRef carries its own pinned binding"
-        )
+    reward_source, _reward_inputs = _resolve_reward_source(constraints)
     try:
         draft = ResolvedRolloutExecutionConfiguration.model_validate(
             {

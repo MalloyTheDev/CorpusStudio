@@ -948,6 +948,9 @@ def _admit_sealed_loader(
     makes), so a post-plan change of local weights or tokenizer files is refused before any load. The
     admitted identity is recorded as structured evidence in the ``execution_config_verified`` stage
     payload (streamed to the parent and persisted in RunEvents.jsonl). Torch-free."""
+    from corpus_studio.platform.contracts import (  # noqa: PLC0415 - torch-free
+        ResolvedRolloutExecutionConfiguration,
+    )
     from corpus_studio.platform.execution_config import (  # noqa: PLC0415 - torch-free
         ExecutionConfigurationError,
         verify_execution_non_dataset_inputs,
@@ -966,15 +969,25 @@ def _admit_sealed_loader(
             stage=StageMarker.env_loaded,
             remediation=_SEALED_LOADER_REMEDIATION,
         ) from exc
+    payload: dict[str, Any] = {
+        "model": _binding_evidence(execution.inputs.model),
+        "tokenizer": _binding_evidence(execution.inputs.tokenizer),
+        "execution_configuration_hash": execution.configuration_hash,
+    }
+    if (
+        isinstance(execution, ResolvedRolloutExecutionConfiguration)
+        and execution.reward_source.reward_base_binding is not None
+        and execution.reward_source.reward_tokenizer_binding is not None
+    ):
+        payload["reward_model"] = _binding_evidence(execution.reward_source.reward_base_binding)
+        payload["reward_tokenizer"] = _binding_evidence(
+            execution.reward_source.reward_tokenizer_binding
+        )
     ctx.emit_stage(
         StageMarker.execution_config_verified,
         "verified the pinned model/tokenizer identity and the sealed loader policy "
         f"(execution {execution.configuration_hash})",
-        payload={
-            "model": _binding_evidence(execution.inputs.model),
-            "tokenizer": _binding_evidence(execution.inputs.tokenizer),
-            "execution_configuration_hash": execution.configuration_hash,
-        },
+        payload=payload,
     )
 
 

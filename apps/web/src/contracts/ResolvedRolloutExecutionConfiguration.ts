@@ -142,6 +142,7 @@ export type QuantizationMode1 = "none" | "int8" | "int4" | "nf4" | "fp4" | "gptq
 export type ContractVersion3 = "1.0.0";
 export type HigherIsBetter = boolean;
 export type Kind1 = "served_reward_model" | "verifier" | "process_reward" | "rlaif_judge";
+export type RewardAdapterConfigSha256 = string | null;
 export type RewardAdapterLocation = string | null;
 export type RewardBaseModel = string | null;
 export type ContractVersion4 = "1.0.0";
@@ -435,9 +436,12 @@ export interface RewardSourceRef {
   higher_is_better?: HigherIsBetter;
   kind: Kind1;
   provenance_manifest_ref?: Ref | null;
+  reward_adapter_config_sha256?: RewardAdapterConfigSha256;
   reward_adapter_location?: RewardAdapterLocation;
+  reward_base_binding?: ExecutionInputBinding | null;
   reward_base_model?: RewardBaseModel;
   reward_ref: Ref;
+  reward_tokenizer_binding?: ExecutionInputBinding | null;
 }
 /**
  * The GENERATION phase of an on-policy RL run (S5b): how completions are sampled from the current

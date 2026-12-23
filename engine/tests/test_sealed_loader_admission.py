@@ -341,6 +341,8 @@ def test_a_served_reward_base_without_a_pinned_identity_is_refused(tmp_path):
 
     def _other_base(payload: dict[str, Any]) -> None:
         payload["reward_source"]["reward_base_model"] = "review/other-reward-base"
+        payload["reward_source"].pop("reward_base_binding", None)
+        payload["reward_source"].pop("reward_tokenizer_binding", None)
 
     message = _refused(_reseal(rollout, _other_base), "rollout")
     assert "'review/other-reward-base' has no pinned identity" in message
@@ -434,15 +436,22 @@ def test_planner_refuses_a_device_the_newer_workers_cannot_honor(tmp_path, lane)
         {"tokenizer_revision": "3" * 40},  # the reward run's base with another tokenizer commit
     ],
 )
-def test_planner_refuses_a_reward_source_whose_bindings_differ_from_the_policy(tmp_path, plan_kw):
-    with pytest.raises(PlannerError, match="must share the policy's pinned model and tokenizer"):
-        _sealed_plan(tmp_path, "rollout", **plan_kw)
+def test_planner_admits_a_reward_source_with_its_own_pinned_bindings(tmp_path, plan_kw):
+    rollout = _execution(_sealed_plan(tmp_path, "rollout", **plan_kw))
+    rs = rollout.reward_source
+    assert rs.reward_base_binding is not None
+    assert rs.reward_tokenizer_binding is not None
+    assert rs.reward_base_binding.location == _REWARD_BASE
+    assert rs.reward_base_binding.resolved_revision == "1" * 40
+    assert rs.reward_tokenizer_binding.location == _REWARD_BASE
 
 
-def test_planner_binds_the_served_reward_base_to_the_pinned_policy_base(tmp_path):
+def test_planner_binds_the_served_reward_base_with_pinned_identity(tmp_path):
     rollout = _execution(_sealed_plan(tmp_path, "rollout"))
 
     assert rollout.reward_source.reward_base_model == rollout.inputs.model.location == _REWARD_BASE
+    assert rollout.reward_source.reward_base_binding is not None
+    assert rollout.reward_source.reward_base_binding.resolved_revision == "1" * 40
     assert rollout.inputs.model.resolved_revision == "1" * 40
 
 
@@ -530,6 +539,8 @@ def test_rollout_admission_refuses_an_unpinned_reward_base_before_dispatch(tmp_p
 
     def _other_base(payload: dict[str, Any]) -> None:
         payload["reward_source"]["reward_base_model"] = "review/other-reward-base"
+        payload["reward_source"].pop("reward_base_binding", None)
+        payload["reward_source"].pop("reward_tokenizer_binding", None)
 
     unpinned = _reseal(plan.resolved_rollout_execution, _other_base)
     monkeypatch.setattr(
