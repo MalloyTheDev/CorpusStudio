@@ -9,6 +9,7 @@ even though they may not generate trainable rows.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from corpus_studio.arena.models import (
@@ -18,7 +19,7 @@ from corpus_studio.arena.models import (
 )
 from corpus_studio.model_backends.base import BackendGenerateRequest, ModelBackend
 from corpus_studio.model_backends.output_json import widest_json_span
-from corpus_studio.model_backends.retry import BACKEND_ERROR_TYPES, format_backend_error
+from corpus_studio.model_backends.retry import format_backend_error
 from corpus_studio.providers.policy import ProviderPolicy, authorize_evaluation
 
 
@@ -49,7 +50,7 @@ def _extract_json(text: str) -> dict[str, Any] | None:
         return None
     try:
         parsed = json.loads(span)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -64,14 +65,23 @@ def parse_judgment(prompt_id: str, candidates: dict[str, str], text: str) -> Are
     raw = data.get("scores")
     raw_scores = raw if isinstance(raw, dict) else {}
     scores: dict[str, float] = {}
+    dropped_nonfinite: set[str] = set()
     for model in candidates:
         value = raw_scores.get(model)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
-            scores[model] = float(value)
+            numeric = float(value)
+            if math.isfinite(numeric):
+                scores[model] = max(0.0, min(100.0, numeric))
+            else:
+                dropped_nonfinite.add(model)
 
     winner = data.get("winner")
     if not isinstance(winner, str) or winner not in candidates:
         # Fall back to the highest score when the winner is missing/invalid.
+        winner = max(scores, key=lambda model: scores[model]) if scores else ""
+    elif winner in dropped_nonfinite:
+        # Only a present non-finite score invalidates a named winner. A missing,
+        # non-numeric, or bool score leaves the named winner in place.
         winner = max(scores, key=lambda model: scores[model]) if scores else ""
 
     rationale = data.get("rationale")
@@ -108,9 +118,10 @@ def judge_arena(
                 )
             )
             judgments.append(parse_judgment(prompt.id, candidates, response.text))
-        except BACKEND_ERROR_TYPES as exc:
-            # A judge outage on one prompt records an unparsed judgment (no winner)
-            # rather than aborting judging for every other prompt.
+        except Exception as exc:
+            # A judge outage, unexpected reply, or deeply nested payload on one prompt
+            # records an unparsed judgment (no winner) rather than aborting judging
+            # for every other prompt. KeyboardInterrupt and SystemExit still propagate.
             judgments.append(
                 ArenaJudgment(
                     prompt_id=prompt.id,
