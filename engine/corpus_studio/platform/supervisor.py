@@ -19,6 +19,8 @@ plug into the same :class:`Runner` seam in a later slice.
 
 from __future__ import annotations
 
+import math
+
 import os
 import re
 import threading
@@ -730,6 +732,34 @@ def validate_reward_success_evidence(
             "epoch-scheduled reward admitted zero completed optimizer steps",
             taxonomy=FailureTaxonomy.OPTIMIZER_FAILURE,
             stage=StageMarker.optimizer_step,
+        )
+    reward_spec = getattr(execution, "reward", None)
+    if reward_spec is None:
+        raise RunnerFailure(
+            "resolved reward execution is missing its sealed promotion gate",
+            taxonomy=FailureTaxonomy.UNSUPPORTED_CONFIGURATION,
+            stage=StageMarker.evaluation,
+        )
+    if (
+        proposed.heldout_pairs_evaluated is None
+        or proposed.heldout_pairs_evaluated < reward_spec.min_heldout_pairs
+    ):
+        raise RunnerFailure(
+            f"held-out reward pair count ({proposed.heldout_pairs_evaluated}) is below the sealed "
+            f"minimum ({reward_spec.min_heldout_pairs})",
+            taxonomy=FailureTaxonomy.UPDATE_FAILURE,
+            stage=StageMarker.evaluation,
+        )
+    if (
+        proposed.heldout_pairwise_accuracy is None
+        or not math.isfinite(proposed.heldout_pairwise_accuracy)
+        or proposed.heldout_pairwise_accuracy <= reward_spec.min_heldout_accuracy
+    ):
+        raise RunnerFailure(
+            f"held-out reward pairwise accuracy ({proposed.heldout_pairwise_accuracy}) did not "
+            f"exceed the sealed minimum ({reward_spec.min_heldout_accuracy})",
+            taxonomy=FailureTaxonomy.UPDATE_FAILURE,
+            stage=StageMarker.evaluation,
         )
     adapter_artifact = next((item for item in produced if item.kind == "adapter"), None)
     if adapter_artifact is None:

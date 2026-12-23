@@ -1183,6 +1183,19 @@
           "title": "Margin",
           "type": "number"
         },
+        "min_heldout_accuracy": {
+          "default": 0.5,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Min Heldout Accuracy",
+          "type": "number"
+        },
+        "min_heldout_pairs": {
+          "default": 2,
+          "minimum": 1,
+          "title": "Min Heldout Pairs",
+          "type": "integer"
+        },
         "output_direction": {
           "const": "higher_is_better",
           "default": "higher_is_better",

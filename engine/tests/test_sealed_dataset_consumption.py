@@ -272,6 +272,8 @@ def _heavy_calls(timeline: list[tuple]) -> list[tuple]:
 )
 def test_non_sft_lanes_refuse_a_changed_dataset_before_any_loader(tmp_path, monkeypatch, lane, case):
     monkeypatch.chdir(tmp_path)
+    timeline: list[tuple] = []
+    _install_fake_training_stack(monkeypatch, timeline)
     if case == "mismatched_seal":
         plan, data, rows_for = _sealed_plan(tmp_path, lane, content_sha256="e" * 64)
     elif case == "sealed_malformed":
@@ -312,9 +314,6 @@ def test_non_sft_lanes_refuse_a_changed_dataset_before_any_loader(tmp_path, monk
             return real_stable_file_bytes(path, progress_callback=_callback)
 
         monkeypatch.setattr(sealed_inputs, "stable_file_bytes", _append_during_read)
-    timeline: list[tuple] = []
-    _install_fake_training_stack(monkeypatch, timeline)
-
     state, taxonomy, stage, message = _dispatch(plan, lane, f"run-{lane}", timeline)
 
     assert state == "failed"
@@ -342,11 +341,11 @@ def test_non_sft_lanes_refuse_a_changed_dataset_before_any_loader(tmp_path, monk
 @pytest.mark.parametrize("lane", sorted(_LANES))
 def test_same_bytes_reach_the_real_worker_body_after_verification(tmp_path, monkeypatch, lane):
     monkeypatch.chdir(tmp_path)
-    plan, data, _rows_for = _sealed_plan(tmp_path, lane)
     timeline: list[tuple] = []
     # Every lane, full-parameter SFT included (#861), formats its rows before any model load, so the run
     # stops at the first model load with the sealed rows already formatted.
     _install_fake_training_stack(monkeypatch, timeline)
+    plan, data, _rows_for = _sealed_plan(tmp_path, lane)
 
     state, _taxonomy, _stage, message = _dispatch(plan, lane, f"run-{lane}", timeline)
 
@@ -381,6 +380,8 @@ def test_same_bytes_reach_the_real_worker_body_after_verification(tmp_path, monk
 @pytest.mark.parametrize("lane", _ADMITTED_LANES)
 def test_dataset_is_read_exactly_once_per_run(tmp_path, monkeypatch, lane):
     monkeypatch.chdir(tmp_path)
+    timeline: list[tuple] = []
+    _install_fake_training_stack(monkeypatch, timeline, stop_at_model=(lane != "full_finetune"))
     plan, data, _rows_for = _sealed_plan(tmp_path, lane)
     target = str(data)
     stable_reads: list[str] = []
@@ -402,9 +403,6 @@ def test_dataset_is_read_exactly_once_per_run(tmp_path, monkeypatch, lane):
     monkeypatch.setattr(execution_config, "_stable_file_read", _counting_stable_read)
     monkeypatch.setattr(jsonl_importer, "read_jsonl", _refuse_path_reread(jsonl_importer.read_jsonl))
     monkeypatch.setattr(jsonl_importer, "iter_jsonl", _refuse_path_reread(jsonl_importer.iter_jsonl))
-    timeline: list[tuple] = []
-    _install_fake_training_stack(monkeypatch, timeline, stop_at_model=(lane != "full_finetune"))
-
     state, _taxonomy, _stage, message = _dispatch(plan, lane, f"run-{lane}", timeline)
 
     assert state == "failed" and "reached" in message
@@ -471,10 +469,10 @@ def test_worker_entrypoint_refuses_a_changed_dataset_before_loaders(tmp_path, mo
     from corpus_studio.platform.worker import run_worker
 
     monkeypatch.chdir(tmp_path)
-    plan, data, rows_for = _sealed_plan(tmp_path, lane)
-    _write(data, rows_for("TAMPERED"))
     timeline: list[tuple] = []
     _install_fake_training_stack(monkeypatch, timeline)
+    plan, data, rows_for = _sealed_plan(tmp_path, lane)
+    _write(data, rows_for("TAMPERED"))
     out = io.StringIO()
 
     rc = run_worker(

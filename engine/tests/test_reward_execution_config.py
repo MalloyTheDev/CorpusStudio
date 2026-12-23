@@ -7,12 +7,13 @@ gated - the reward-head trainer branch + a workload-verified run + the promoting
 
 import pytest
 
+from corpus_studio.platform.execution_config import reward_execution_configuration_hash_for
+
 from corpus_studio.platform.common import HashRef, Ref
 from corpus_studio.platform.contracts import (
     PreferenceDataPolicy,
     ResolvedRewardExecutionConfiguration,
     RewardModelingSpec,
-    _canonical_contract_sha256,
 )
 from corpus_studio.platform.enums import AdapterMethod, ExportFormat, QuantizationMode
 from corpus_studio.platform.objectives import get_objective
@@ -82,13 +83,13 @@ def _reward_fields(**over) -> dict:
 
 def _reward_config(**over) -> ResolvedRewardExecutionConfiguration:
     cfg = ResolvedRewardExecutionConfiguration(**_reward_fields(**over))
-    body_hash = _canonical_contract_sha256(cfg.model_dump(mode="json", exclude={"configuration_hash"}))
+    body_hash = reward_execution_configuration_hash_for(cfg)
     return cfg.model_copy(update={"configuration_hash": body_hash})
 
 
 def test_reward_execution_config_round_trips_and_is_a_seq_cls_reward_family():
     cfg = _reward_config()
-    expected = _canonical_contract_sha256(cfg.model_dump(mode="json", exclude={"configuration_hash"}))
+    expected = reward_execution_configuration_hash_for(cfg)
     assert cfg.configuration_hash == expected
     # A reward model is a scalar SEQ_CLS score head exporting the reward_model artifact family - never the
     # CAUSAL_LM policy adapter every other config locks.
