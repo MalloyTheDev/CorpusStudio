@@ -113,17 +113,23 @@ def _split_think(
 
 def answer_for_scoring(
     model_output: str, *, think_open: str = DEFAULT_THINK_OPEN, think_close: str = DEFAULT_THINK_CLOSE
-) -> tuple[str, bool]:
-    """Strip a reasoning model's ``<think>…</think>`` block for evaluation, returning
-    ``(answer, had_thinking)`` — so a scorer compares the model's ANSWER to the reference, not its
-    reasoning (which would corrupt the score). No tags → ``(text_unchanged, False)``."""
-    try:
-        thinking, answer = _split_think(model_output, think_open, think_close)
-    except ValueError:
-        # Evaluation must not crash on malformed model output. Leave it unchanged so the scorer sees
-        # the actual failure instead of accidentally stripping or repairing it.
-        return model_output.strip(), False
-    return answer, bool(thinking)
+) -> tuple[str, bool, bool]:
+    """Lenient scoring split for ``eval-run --reasoning``.
+
+    Returns ``(answer, had_reasoning_markup, truncated)``. Training import keeps the
+    strict ``_split_think`` parser. If a closing tag is present, the answer is the
+    text after the LAST closing tag (covers templates that pre-fill the opening
+    tag). If an opening tag has no closing tag, the row is truncated: empty answer,
+    never the reasoning text. No markup at all yields the original text unchanged
+    and ``had_reasoning_markup=False``.
+    """
+    close_index = model_output.rfind(think_close)
+    if close_index >= 0:
+        answer = model_output[close_index + len(think_close) :].strip()
+        return answer, True, False
+    if think_open in model_output:
+        return "", True, True
+    return model_output.strip(), False, False
 
 
 def format_trace(
