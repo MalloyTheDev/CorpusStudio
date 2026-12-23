@@ -34,6 +34,12 @@ ARTIFACT_STATUSES = frozenset({CANDIDATE, KEPT, REJECTED})
 OK = "ok"
 MISSING = "missing"
 MODIFIED = "modified"
+# Nothing was hashable at register time (for example an empty output directory registered
+# before the weights were written), so there is no baseline to verify the current bytes against.
+UNVERIFIED = "unverified"
+
+# Appended to a record's notes when a re-registration resets a kept/rejected status.
+STATUS_RESET_NOTE = "status reset to candidate: registered bytes changed"
 
 # Descriptor files that identify an adapter/model directory, in priority order.
 _DESCRIPTOR_FILES = ("adapter_config.json", "config.json")
@@ -222,11 +228,16 @@ def artifact_content_integrity(record: ModelArtifactRecord) -> str:
 
     Detects even a change that preserves size and mtime. Legacy records without a stored
     ``content_hash`` fall back to the cheap check (so they still catch size/mtime changes and
-    don't cry wolf)."""
+    don't cry wolf). A record with neither a ``content_hash`` nor a ``fingerprint`` has no
+    baseline and reads :data:`UNVERIFIED`."""
 
     if not os.path.exists(record.path):
         return MISSING
     if record.content_hash is None:
+        if record.fingerprint is None:
+            # No baseline at all: whatever is on disk now was never registered, so it cannot
+            # be called intact. The decision points must not read this as "ok".
+            return UNVERIFIED
         return artifact_integrity(record)
     current = compute_content_hash(record.path)
     if current is None:
@@ -269,7 +280,10 @@ def register_artifact(
     """Register (or idempotently update) an artifact for a run.
 
     Requires the source run to exist. Re-registering the same run+path preserves
-    ``created_at`` and ``status`` and refreshes ``updated_at`` + ``fingerprint``.
+    ``created_at`` and refreshes ``updated_at`` + ``fingerprint`` + ``content_hash``. The prior
+    ``status`` is kept only while the registered bytes are unchanged: a kept or rejected
+    decision was made about the old weights, so new bytes at the same path reset the status to
+    ``candidate`` (with a note) and must be gated again.
     """
 
     if not run_record_path(project_dir, run_id).exists():
@@ -278,6 +292,9 @@ def register_artifact(
     normalized = normalize_artifact_path(path)
     artifact_id = make_artifact_id(run_id, normalized)
     existing_path = artifact_path(project_dir, artifact_id)
+
+    fingerprint = compute_fingerprint(normalized)
+    content_hash = compute_content_hash(normalized)
 
     created_at = now
     status = CANDIDATE
@@ -288,6 +305,13 @@ def register_artifact(
             created_at = existing.created_at
             status = existing.status
             keep_notes = notes or existing.notes
+            if status != CANDIDATE and _registered_bytes_changed(
+                existing, fingerprint, content_hash
+            ):
+                status = CANDIDATE
+                keep_notes = (
+                    f"{keep_notes}; {STATUS_RESET_NOTE}" if keep_notes else STATUS_RESET_NOTE
+                )
         except Exception:  # noqa: BLE001 - a corrupt prior record is replaced.
             pass
 
@@ -299,12 +323,27 @@ def register_artifact(
         path=normalized,
         kind=kind or "adapter",
         status=status,
-        fingerprint=compute_fingerprint(normalized),
-        content_hash=compute_content_hash(normalized),
+        fingerprint=fingerprint,
+        content_hash=content_hash,
         notes=keep_notes,
     )
     save_artifact_record(project_dir, record)
     return record
+
+
+def _registered_bytes_changed(
+    existing: ModelArtifactRecord, fingerprint: str | None, content_hash: str | None
+) -> bool:
+    """Whether a re-registration sees different bytes than the prior record was made from.
+
+    Compares the byte-exact ``content_hash`` when both sides have one; otherwise (a legacy
+    record from before content hashing, or nothing hashable on one side) falls back to the
+    cheap size+mtime ``fingerprint``, where a change from "nothing" to "something" counts.
+    """
+
+    if existing.content_hash is not None and content_hash is not None:
+        return existing.content_hash != content_hash
+    return existing.fingerprint != fingerprint
 
 
 def list_artifacts(project_dir: Path | str) -> list[tuple[ModelArtifactRecord, str]]:
