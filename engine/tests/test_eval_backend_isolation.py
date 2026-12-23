@@ -220,6 +220,20 @@ def test_arena_parse_judgment_rejects_nonfinite_and_clamps_out_of_range():
     assert nonfinite.winner != "A" or "A" not in nonfinite.scores
 
 
+def test_named_arena_winner_is_kept_when_score_is_absent_or_unusable():
+    candidates = {"A": "x", "B": "y"}
+    cases = [
+        '{"winner":"A"}',
+        '{"scores":{},"winner":"A"}',
+        '{"scores":{"A":"n/a"},"winner":"A"}',
+        '{"scores":{"B":10},"winner":"A"}',
+        '{"scores":{"A":true},"winner":"A"}',
+    ]
+    for payload in cases:
+        judgment = parse_judgment("p", candidates, payload)
+        assert judgment.winner == "A", payload
+
+
 def test_arena_nan_winner_score_is_dropped_and_cannot_win():
     judgment = parse_judgment(
         "p",
