@@ -13,6 +13,7 @@ Two scorers produce the automatic per-example ``score``:
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -208,8 +209,10 @@ def build_eval_judge_prompt(prompt: str, expected: str, actual: str) -> str:
 def parse_eval_judgment(text: str) -> ScoreResult:
     """Parse a judge response into a clamped 0-100 score + rationale.
 
-    Unparseable output is flagged (score 0, ``judge_unparseable`` rationale) rather than
-    crashing the run — a judge that returns prose is a visible signal, not a hard error.
+    A reply with no finite numeric score is a scorer failure, not a measurement of the
+    evaluated model. Raises ``ValueError`` so the evaluator records an unavailable
+    ``scorer_error`` row. Finite out-of-range values are still clamped to 0-100.
+    NaN and Infinity never produce a score.
     """
 
     span = widest_json_span(text)
@@ -223,14 +226,16 @@ def parse_eval_judgment(text: str) -> ScoreResult:
         if isinstance(data, dict):
             value = data.get("score")
             if isinstance(value, (int, float)) and not isinstance(value, bool):
-                score = max(0.0, min(100.0, float(value)))
-                rationale = data.get("rationale")
-                return ScoreResult(
-                    score=round(score, 2),
-                    rationale=str(rationale) if rationale is not None else None,
-                )
+                numeric = float(value)
+                if math.isfinite(numeric):
+                    score = max(0.0, min(100.0, numeric))
+                    rationale = data.get("rationale")
+                    return ScoreResult(
+                        score=round(score, 2),
+                        rationale=str(rationale) if rationale is not None else None,
+                    )
 
-    return ScoreResult(score=0.0, rationale="judge_unparseable: " + text.strip()[:200])
+    raise ValueError("judge_unparseable: " + text.strip()[:200])
 
 
 class LlmJudgeScorer:
