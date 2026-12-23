@@ -23,8 +23,10 @@ row-store GC never request this lock.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import stat
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -71,10 +73,10 @@ def single_writer_lock(project_dir: Path | str) -> Iterator[None]:
     except ImportError:  # pragma: no cover - a POSIX-like build without fcntl
         yield
         return
-    handle = lock_file.open("w", encoding="utf-8")
+    fd = _open_lock_file(lock_file)
     try:
         try:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise ExamplesLockedError(
                 f"examples.jsonl is locked by another writer ({lock_file})."
@@ -82,9 +84,41 @@ def single_writer_lock(project_dir: Path | str) -> Iterator[None]:
         try:
             yield
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
-        handle.close()
+        os.close(fd)
+
+
+def _open_lock_file(lock_file: Path) -> int:
+    """Open (creating if needed) the lock file without truncating it and without following a link.
+
+    The lock file only carries the advisory lock, so it is never written. Opening it with
+    truncation would empty whatever a planted symlink or hard link points at; instead a
+    final-component symlink is refused by ``O_NOFOLLOW`` and anything that is not a plain,
+    singly linked regular file is refused after ``fstat``. Raises :class:`ExamplesLockedError`
+    for such a lock path (callers already treat that as a clean refusal)."""
+
+    refusal = (
+        f"refusing to use the examples.jsonl lock file {lock_file}: it is not a plain file "
+        "(a symlink, hard link or special file); remove it and try again."
+    )
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow and lock_file.is_symlink():  # pragma: no cover - every POSIX target has O_NOFOLLOW
+        raise ExamplesLockedError(refusal)
+    try:
+        fd = os.open(lock_file, os.O_RDWR | os.O_CREAT | nofollow, 0o600)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP or lock_file.is_symlink():
+            raise ExamplesLockedError(refusal) from exc
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ExamplesLockedError(refusal)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def targets_examples_dataset(path: Path | str) -> bool:
