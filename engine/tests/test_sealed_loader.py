@@ -665,6 +665,7 @@ def test_run_preference_loads_the_pinned_identities_and_trains_under_the_sealed_
         "placement_verified",
         "placement_verified",
         "precision_verified",
+        "optimizer_created",
     ]
 
 

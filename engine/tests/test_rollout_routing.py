@@ -178,6 +178,7 @@ class _RecordingCtx:
         self.stages: list[str] = []
         self.payloads: list[dict] = []
         self.artifacts: list[object] = []
+        self.cancelled = False
 
     def emit_stage(self, _marker, message: str, *, payload=None) -> None:
         self.stages.append(message)
@@ -186,6 +187,9 @@ class _RecordingCtx:
 
     def emit_artifact(self, artifact) -> None:
         self.artifacts.append(artifact)
+
+    def emit_metric(self, **_kwargs) -> None:
+        pass
 
 
 _PROMPT = {"messages": [{"role": "user", "content": "Say hi."}]}
@@ -202,6 +206,7 @@ def _rollout_execution(tmp_path) -> SimpleNamespace:
         output_dir="/tmp/out",
         output_layout="run_scoped_v1",
         inputs=SimpleNamespace(dataset=binding),
+        schedule=SimpleNamespace(max_steps=1),
         configuration_hash="e" * 64,
     )
 
@@ -221,7 +226,7 @@ def test_rollout_runner_dispatches_and_reports_worker_evidence(monkeypatch, tmp_
     _skip_loader_admission(monkeypatch)
     success = _success()
 
-    def _fake_run_rollout(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None):
+    def _fake_run_rollout(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None, step_callback=None, should_cancel=None):
         # the worker receives the rows parsed from the verified sealed bytes, never a path to reopen
         assert dataset.content_sha256 == execution.inputs.dataset.content_sha256
         assert dataset.rows == (_PROMPT,)
@@ -251,7 +256,7 @@ def test_rollout_runner_maps_a_worker_error_to_a_classified_failure(monkeypatch,
 
     _skip_loader_admission(monkeypatch)
 
-    def _boom(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None):
+    def _boom(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None, step_callback=None, should_cancel=None):
         raise rollout_worker.RolloutWorkerError("nf4 requires CUDA")
 
     monkeypatch.setattr(rollout_worker, "run_rollout", _boom)

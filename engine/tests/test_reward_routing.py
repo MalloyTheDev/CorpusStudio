@@ -167,6 +167,7 @@ class _RecordingCtx:
         self.stages: list[str] = []
         self.payloads: list[dict] = []
         self.artifacts: list[object] = []
+        self.cancelled = False
 
     def emit_stage(self, _marker, message: str, *, payload=None) -> None:
         self.stages.append(message)
@@ -175,6 +176,9 @@ class _RecordingCtx:
 
     def emit_artifact(self, artifact) -> None:
         self.artifacts.append(artifact)
+
+    def emit_metric(self, **_kwargs) -> None:
+        pass
 
 
 _PAIR = {"prompt": "p", "chosen": "c", "rejected": "r"}
@@ -194,6 +198,7 @@ def _reward_execution(tmp_path) -> SimpleNamespace:
         output_dir="/tmp/out",
         output_layout="run_scoped_v1",
         inputs=SimpleNamespace(dataset=binding),
+        schedule=SimpleNamespace(max_steps=1),
         configuration_hash="e" * 64,
     )
 
@@ -213,7 +218,7 @@ def test_reward_runner_dispatches_and_reports_worker_evidence(monkeypatch, tmp_p
     _skip_loader_admission(monkeypatch)
     success = _success()
 
-    def _fake_run_reward(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None):
+    def _fake_run_reward(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None, step_callback=None, should_cancel=None):
         # the worker receives the rows parsed from the verified sealed bytes, never a path to reopen
         assert dataset.content_sha256 == execution.inputs.dataset.content_sha256
         assert dataset.rows == (_PAIR,)
@@ -248,7 +253,7 @@ def test_reward_runner_maps_a_worker_error_to_a_classified_failure(monkeypatch, 
 
     _skip_loader_admission(monkeypatch)
 
-    def _boom(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None):
+    def _boom(execution, *, dataset, output_dir=None, stage_callback=None, coverage_callback=None, step_callback=None, should_cancel=None):
         raise reward_worker.RewardWorkerError("nf4 requires CUDA")
 
     monkeypatch.setattr(reward_worker, "run_reward", _boom)

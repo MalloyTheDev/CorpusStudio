@@ -79,6 +79,8 @@ def run_preference(  # pragma: no cover - optional training-stack integration; p
     output_dir: str | None = None,
     stage_callback: StageFn | None = None,
     coverage_callback: Callable[[Any], None] | None = None,
+    step_callback: Callable[[int, float], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> PreferenceRunResult:
     """Load the sealed nf4 base + LoRA adapter, tokenize the sealed preference pairs, train via
     ``run_dpo_training``, assemble the formal execution evidence, save the adapter, and seal the proposed
@@ -248,6 +250,7 @@ def run_preference(  # pragma: no cover - optional training-stack integration; p
     max_steps = concrete_max_steps(execution, len(pairs))
     tracker = PreferenceExecutionTracker(expected_steps=max_steps, gradients=gradient_tracker)
     tracker.on_train_begin(optimizer)
+    _stage("optimizer_created", f"optimizer initialized ({type(optimizer).__name__})")
 
     # --- train via the #781 primitive (it OWNS stdout-safe training; the runner wraps the protocol) ---
     # A TrainerError is a fail-closed data/finiteness refusal from the primitive; surface it as the worker's
@@ -273,6 +276,9 @@ def run_preference(  # pragma: no cover - optional training-stack integration; p
                 gradient_checkpointing=execution.gradient_checkpointing,
                 max_grad_norm=opt.max_grad_norm,
                 optimizer=optimizer,
+                stage_callback=_stage,
+                step_callback=step_callback,
+                should_cancel=should_cancel,
                 truncation_allowed=view.truncation_allowed,
             )
         except TrainerError as exc:

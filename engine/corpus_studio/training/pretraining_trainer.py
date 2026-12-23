@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -248,6 +248,9 @@ def run_pretraining(  # pragma: no cover - torch/tokenizers integration; proven 
     *,
     corpus_root: str | Path = ".",
     output_dir: str | None = None,
+    stage_callback: Callable[[str, str], None] | None = None,
+    step_callback: Callable[[int, float], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> PretrainResult:
     """Train a from-scratch full-parameter causal-LM per the sealed config. cpu_toy runs on CPU for the
     plumbing proof; a real run is Phase 2 (gated)."""
@@ -332,12 +335,28 @@ def run_pretraining(  # pragma: no cover - torch/tokenizers integration; proven 
         _trainable_mapping(), torch, stage=StageMarker.optimizer_step
     )
 
+    from corpus_studio.training.trainer import WorkerCancelledError  # noqa: PLC0415
+
+    emitted_optimizer = False
+
+    def _pt_stage(name: str, message: str) -> None:
+        if stage_callback is not None:
+            stage_callback(name, message)
+
     class _EvidenceCallback(TrainerCallback):  # type: ignore[misc]
         def on_train_begin(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
-            execution_tracker.on_train_begin(kwargs.get("optimizer"))
+            nonlocal emitted_optimizer
+            opt = kwargs.get("optimizer")
+            execution_tracker.on_train_begin(opt)
+            if opt is not None and not emitted_optimizer:
+                emitted_optimizer = True
+                _pt_stage("optimizer_created", f"optimizer initialized ({type(opt).__name__})")
 
         def on_step_end(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
             execution_tracker.on_step_end(int(state.global_step), kwargs.get("optimizer"))
+            if should_cancel is not None and should_cancel():
+                control.should_training_stop = True
+                raise WorkerCancelledError("run cancelled by operator")
 
         def on_log(
             self,
@@ -347,7 +366,15 @@ def run_pretraining(  # pragma: no cover - torch/tokenizers integration; proven 
             logs: Mapping[str, Any] | None = None,
             **kwargs: Any,
         ) -> None:
-            execution_tracker.on_log(int(state.global_step), logs)
+            step = int(state.global_step)
+            execution_tracker.on_log(step, logs)
+            if (
+                step_callback is not None
+                and step > 0
+                and isinstance(logs, Mapping)
+                and isinstance(logs.get("loss"), (int, float))
+            ):
+                step_callback(step, float(logs["loss"]))
 
     optimizer = execution.optimizer
     arguments = TrainingArguments(

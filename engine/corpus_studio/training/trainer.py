@@ -167,6 +167,10 @@ class _TokenAccumulator:
         return totals
 
 
+class WorkerCancelledError(RuntimeError):
+    """Raised when an operator cancel request is observed inside a training step loop."""
+
+
 class TrainerError(Exception):
     """Raised for an unrunnable request (runtime missing, bad config) — a clean CLI exit, not a crash."""
 
@@ -2955,6 +2959,8 @@ def run_dpo_training(  # pragma: no cover - optional training-stack integration 
     checkpoint_every: int = 0,
     truncation_allowed: bool = False,
     stage_callback: StageCallback | None = None,
+    step_callback: Callable[[int, float], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """The harness's DPO training primitive - the seq-4096-capable path trl/off-the-shelf-liger cannot do.
     ``pairs`` are ``{"prompt","chosen","rejected"}`` (the prompt already chat-templated). Fail-closes on
@@ -3150,7 +3156,12 @@ def run_dpo_training(  # pragma: no cover - optional training-stack integration 
         # unclipped exploratory behavior; the worker passes optimizer.max_grad_norm from the seal).
         grad_norms.append(float(torch.nn.utils.clip_grad_norm_(trainable, max_grad_norm)))
         optimizer.step()
-        losses.append(micro_loss / gradient_accumulation_steps)
+        step_loss = micro_loss / gradient_accumulation_steps
+        losses.append(step_loss)
+        if step_callback is not None:
+            step_callback(len(losses), float(step_loss))
+        if should_cancel is not None and should_cancel():
+            raise WorkerCancelledError("run cancelled by operator")
         margins.append(micro_margin / gradient_accumulation_steps)
         chosen_rewards.append(micro_chosen / gradient_accumulation_steps)
         rejected_rewards.append(micro_rejected / gradient_accumulation_steps)
@@ -3408,6 +3419,8 @@ def run_reward_training(  # pragma: no cover - optional training-stack integrati
     checkpoint_every: int = 0,
     truncation_allowed: bool = False,
     stage_callback: StageCallback | None = None,
+    step_callback: Callable[[int, float], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """The harness's pairwise reward-modeling primitive - the SEQ_CLS sibling of :func:`run_dpo_training`.
     ``pairs`` are ``{"prompt","chosen","rejected"}`` (the prompt already chat-templated). Fail-closes on
@@ -3551,7 +3564,12 @@ def run_reward_training(  # pragma: no cover - optional training-stack integrati
         # grad_norm) and clips in place at the sealed ceiling (default inf for direct callers).
         grad_norms.append(float(torch.nn.utils.clip_grad_norm_(trainable, max_grad_norm)))
         optimizer.step()
-        losses.append(micro_loss / gradient_accumulation_steps)
+        step_loss = micro_loss / gradient_accumulation_steps
+        losses.append(step_loss)
+        if step_callback is not None:
+            step_callback(len(losses), float(step_loss))
+        if should_cancel is not None and should_cancel():
+            raise WorkerCancelledError("run cancelled by operator")
         margins.append(micro_margin / gradient_accumulation_steps)
         chosen_rewards.append(micro_chosen / gradient_accumulation_steps)
         rejected_rewards.append(micro_rejected / gradient_accumulation_steps)
@@ -3893,6 +3911,8 @@ def run_rollout_training(  # pragma: no cover - generation + optional training-s
     max_grad_norm: float = float("inf"),
     optimizer: Any = None,
     stage_callback: StageCallback | None = None,
+    step_callback: Callable[[int, float], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """The harness's on-policy GRPO primitive (RL slice S5b). Gradient checkpointing is configured on the
     model by the worker (``prepare_model_for_kbit_training``), so this primitive does not toggle it. The
@@ -4057,7 +4077,12 @@ def run_rollout_training(  # pragma: no cover - generation + optional training-s
         grad_norms.append(float(torch.nn.utils.clip_grad_norm_(trainable, max_grad_norm)))
         optimizer.step()
         scheduler.step()  # advance the sealed LR schedule once per optimizer step
-        losses.append(micro_loss / gradient_accumulation_steps)
+        step_loss = micro_loss / gradient_accumulation_steps
+        losses.append(step_loss)
+        if step_callback is not None:
+            step_callback(len(losses), float(step_loss))
+        if should_cancel is not None and should_cancel():
+            raise WorkerCancelledError("run cancelled by operator")
         mean_rewards.append(micro_reward / gradient_accumulation_steps)
         kls.append(micro_kl / gradient_accumulation_steps)
         entropies.append(micro_entropy / gradient_accumulation_steps)
