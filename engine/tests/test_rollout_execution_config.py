@@ -218,3 +218,10 @@ def test_non_served_reward_source_omits_the_served_model_fields():
 def test_grpo_policy_optimization_refuses_a_critic():
     with pytest.raises(ValueError, match="must not carry a critic"):
         PolicyOptimizationSpec(algorithm="grpo", use_critic=True)
+
+
+@pytest.mark.parametrize("bad_ceiling", [float("inf"), float("nan")])
+def test_stability_controller_refuses_non_finite_max_heldout_kl(bad_ceiling: float) -> None:
+    # An infinite ceiling would switch the held-out KL limit off; NaN is never a valid bound.
+    with pytest.raises(ValueError, match="max_heldout_kl"):
+        StabilityController(kl_coefficient=0.05, clip_range=0.2, max_heldout_kl=bad_ceiling)

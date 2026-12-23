@@ -460,6 +460,11 @@ def enforce_rollout_promotion_gate(
             f"lift {lift:.4f} <= {stability.min_heldout_reward_lift:.4f}); "
             "a non-improving rollout bring-up is not an admissible success."
         )
+    if max_kl is not None and math.isfinite(max_kl) and max_kl < 0.0:
+        raise RolloutWorkerError(
+            f"the on-policy run reported a negative held-out max KL ({max_kl}); KL divergence cannot "
+            "be negative, so the measurement is invalid and promotion is refused"
+        )
     if max_kl is None or not math.isfinite(max_kl) or max_kl > stability.max_heldout_kl:
         raise RolloutWorkerError(
             f"the on-policy run held-out max KL ({max_kl}) exceeded the sealed ceiling "

@@ -704,9 +704,12 @@ def validate_reward_success_evidence(
     artifact shape (a LoRA adapter, here carrying the trained scalar score head), so it reuses the same
     reload-verify: confirm the completed steps match the sealed schedule, then reload the saved adapter and
     assert it reproduces the sealed trained export state (and that the saved bytes match the proposal). Any
-    mismatch is fail-closed. The held-out pairwise accuracy gate lives on the proposed evidence itself and
-    is bound by the RewardSuccessEvidence contract; execute_run's job is byte re-verification, not
-    re-running the eval. Returns the admitted evidence carrying the supervisor-measured peak."""
+    mismatch is fail-closed. The held-out pairwise accuracy gate is enforced here against the sealed
+    plan's reward execution config (``reward.min_heldout_pairs`` and ``reward.min_heldout_accuracy``):
+    the proposed evidence must report a held-out pair count at or above the sealed minimum and a finite
+    held-out pairwise accuracy strictly above the sealed minimum. This function does not re-run the
+    held-out eval; it re-applies the sealed thresholds to the proposed measurements and then
+    re-verifies the saved adapter bytes. Returns the admitted evidence carrying the supervisor-measured peak."""
     execution = plan.resolved_reward_execution
     if execution is None:  # pragma: no cover - caller restricts this to a resolved reward plan.
         raise RunnerFailure(
@@ -794,8 +797,12 @@ def validate_rollout_success_evidence(
     PEFT adapter, so it reuses the same reload-verify: confirm the completed steps match the sealed schedule,
     then reload the saved adapter and assert it reproduces the sealed trained export state (and that the
     saved bytes match the proposal). Any mismatch is fail-closed. The held-out reward-LIFT + bounded-KL
-    promotion gate lives on the proposed evidence itself (bound by the RolloutSuccessEvidence contract);
-    execute_run's job is byte re-verification, not re-running the eval. Returns the admitted evidence
+    promotion gate is enforced here against the sealed plan's rollout execution config (the stability
+    controller's ``min_heldout_reward_lift`` and ``max_heldout_kl``): the proposed held-out reward lift
+    must be finite and strictly above the sealed minimum, the proposed ``kl_bound`` must equal the sealed
+    ``max_heldout_kl``, and the proposed held-out max KL to the reference must be finite and at or below
+    the sealed ``max_heldout_kl``. This function does not re-run the held-out eval; it re-applies the
+    sealed thresholds to the proposed measurements and then re-verifies the saved adapter bytes. Returns the admitted evidence
     carrying the supervisor-measured peak."""
     execution = plan.resolved_rollout_execution
     if execution is None:  # pragma: no cover - caller restricts this to a resolved rollout plan.

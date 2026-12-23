@@ -386,3 +386,31 @@ def test_rollout_backward_compatible_hash_for_legacy_sealed_plan(tmp_path: Path)
         }
     )
     assert rollout_execution_configuration_hash_for(bumped) != legacy.resolved_rollout_execution.configuration_hash
+
+
+@pytest.mark.parametrize("negative_max_kl", [-1e-9, -0.01, -1.0])
+def test_enforce_rollout_promotion_gate_refuses_negative_max_kl(negative_max_kl: float) -> None:
+    from corpus_studio.training.rollout_worker import (
+        RolloutWorkerError,
+        enforce_rollout_promotion_gate,
+    )
+
+    stab = StabilityController(kl_coefficient=0.05, clip_range=0.2, max_heldout_kl=0.05)
+    with pytest.raises(RolloutWorkerError, match="negative held-out max KL"):
+        enforce_rollout_promotion_gate(
+            policy_mean_reward=0.3,
+            baseline_mean_reward=0.2,
+            max_kl=negative_max_kl,
+            stability=stab,
+        )
+
+
+def test_enforce_rollout_promotion_gate_still_admits_zero_max_kl() -> None:
+    from corpus_studio.training.rollout_worker import enforce_rollout_promotion_gate
+
+    stab = StabilityController(kl_coefficient=0.05, clip_range=0.2, max_heldout_kl=0.05)
+    lift, bound = enforce_rollout_promotion_gate(
+        policy_mean_reward=0.3, baseline_mean_reward=0.2, max_kl=0.0, stability=stab
+    )
+    assert lift == pytest.approx(0.1)
+    assert bound == pytest.approx(0.05)

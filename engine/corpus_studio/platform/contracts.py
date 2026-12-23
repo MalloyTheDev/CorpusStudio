@@ -4420,7 +4420,7 @@ class StabilityController(ContractModel):
     advantage_normalization: bool = True
     clip_range: float = Field(gt=0)
     # Explicit held-out promotion-gate bounds (never derived from kl_coefficient).
-    max_heldout_kl: float = Field(default=0.05, gt=0.0)
+    max_heldout_kl: float = Field(default=0.05, gt=0.0, allow_inf_nan=False)
     min_heldout_reward_lift: float = Field(default=0.0, ge=0.0)
 
     @model_validator(mode="after")
