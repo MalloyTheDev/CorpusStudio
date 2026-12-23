@@ -601,6 +601,21 @@ Windows CI (#973): a `windows-engine` job on `windows-latest` runs the engine te
   on the `truncation_analysis` stage, bound to the execution hash. The bring-up above ran on the earlier
   worker, which cut over-length rows silently; whether any of its rows exceeded 512 tokens has not been
   re-checked.
+- **Worker wheel rebuild pending for the newer training-lane changes**: the rollout promotion gate
+  bound to the sealed stability bounds (#886), GRPO reward scoring with the reward template and
+  trailing-EOS pooling (#883), the over-length data preflight before model load (#937), the
+  `optimizer_created` and per-step metric RunEvents on the DPO, reward, on-policy RL, pretraining and
+  full-parameter SFT lanes (#942), and the pinned reward base and tokenizer bindings on
+  `RewardSourceRef` (#925) all change worker code (`training/rollout_worker.py`,
+  `training/reward_worker.py`, `training/preference_worker.py`, `training/trainer.py`,
+  `training/full_finetune_trainer.py`, `training/pretraining_trainer.py`, `training/sealed_loader.py`)
+  and the parent's admission in `platform/supervisor.py` and `platform/runners.py`. Other changes in
+  the same batch are also inside the worker's import set (among them `quality/basic_quality.py`, which
+  now imports `quality/image_near_dups.py` and `quality/images.py`, and `importers/jsonl_importer.py`).
+  The managed environments pin the worker wheel by hash, so these changes do not reach a managed
+  `--subprocess` run until the wheel is rebuilt, and after #942 the parent refuses a success from an
+  older wheel that does not emit those RunEvents. They are proven by the torch-free test suite only;
+  GPU re-validation with a rebuilt worker wheel is pending (tracked with the earlier rebuild in #924).
 - **Identity-bound backend worker protocol 2.0**: every newly generated RunPlan hash-pins the exact
   static BackendManifest. A subprocess worker must send `hello` first with that manifest and its exact
   environment/lock ref; only then can the core dispatch. The parent enforces protocol/direction/body,
