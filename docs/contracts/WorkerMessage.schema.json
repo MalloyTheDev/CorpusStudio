@@ -1920,6 +1920,8 @@
             "llm_judge",
             "exact_match",
             "pass_rate",
+            "schema_conformance",
+            "content_fidelity",
             "custom"
           ],
           "title": "Name",
@@ -1999,8 +2001,28 @@
           "title": "Average Manual Score"
         },
         "average_score": {
-          "title": "Average Score",
-          "type": "number"
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Average Score"
+        },
+        "average_score_unavailable_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Average Score Unavailable Reason"
         },
         "examples_tested": {
           "minimum": 0,
@@ -2012,6 +2034,19 @@
           "minimum": 0,
           "title": "Failed Examples",
           "type": "integer"
+        },
+        "measured_examples": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Measured Examples"
         },
         "pass_rate": {
           "anyOf": [
@@ -2027,6 +2062,19 @@
           "default": null,
           "title": "Pass Rate"
         },
+        "unavailable_examples": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unavailable Examples"
+        },
         "weak_tags": {
           "items": {
             "type": "string"
@@ -2036,8 +2084,7 @@
         }
       },
       "required": [
-        "examples_tested",
-        "average_score"
+        "examples_tested"
       ],
       "title": "EvalSummary",
       "type": "object"
@@ -2106,8 +2153,12 @@
           "default": null
         },
         "contract_version": {
-          "const": "1.0.0",
-          "default": "1.0.0",
+          "default": "1.1.0",
+          "enum": [
+            "1.0.0",
+            "1.0.1",
+            "1.1.0"
+          ],
           "title": "Contract Version",
           "type": "string"
         },

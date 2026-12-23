@@ -73,6 +73,9 @@ def test_all_root_contracts_registered():
             continue
         field = model.model_fields.get("contract_version")
         assert field is not None, f"{name} missing contract_version"
+        if name == "EvaluationResult":
+            assert field.default == "1.1.0"
+            continue
         assert field.default == "1.0.0"
 
 
@@ -898,3 +901,51 @@ def test_export_json_schemas_matches_committed_docs_contracts(tmp_path):
             f"docs/contracts/{name} is stale vs export_json_schemas - regenerate and commit "
             "(a pydantic bump can shift serialization; keep the schemas in the same PR)"
         )
+
+
+def test_evaluation_result_accepts_engine_metrics_and_nullable_average():
+    from corpus_studio.platform.contracts import EvalMetric, EvalSummary, EvaluationResult
+
+    for name in ("schema_conformance", "content_fidelity", "keyword_overlap", "llm_judge"):
+        metric = EvalMetric(name=name)
+        assert metric.name == name
+    summary = EvalSummary(
+        examples_tested=2,
+        average_score=None,
+        average_score_unavailable_reason="no measured examples",
+        measured_examples=0,
+        unavailable_examples=2,
+    )
+    result = EvaluationResult(
+        eval_id="eval-1",
+        target={"model": "m"},
+        metric={"name": "schema_conformance"},
+        summary=summary,
+    )
+    assert result.contract_version == "1.1.0"
+    assert result.summary.average_score is None
+    assert result.summary.unavailable_examples == 2
+
+
+def test_evaluation_result_reader_accepts_1_0_x_documents_without_new_fields():
+    from corpus_studio.platform.contracts import EvaluationResult
+
+    for version in ("1.0.0", "1.0.1"):
+        document = {
+            "contract_version": version,
+            "eval_id": "eval-legacy",
+            "target": {"model": "m"},
+            "metric": {"name": "keyword_overlap"},
+            "summary": {
+                "examples_tested": 3,
+                "average_score": 81.5,
+                "failed_examples": 1,
+                "weak_tags": ["loops"],
+            },
+        }
+        loaded = EvaluationResult.model_validate(document)
+        assert loaded.contract_version == version
+        assert loaded.summary.average_score == 81.5
+        assert loaded.summary.measured_examples is None
+        assert loaded.summary.unavailable_examples is None
+        assert loaded.summary.average_score_unavailable_reason is None

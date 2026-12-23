@@ -5,7 +5,7 @@ export type Backend = string | null;
 export type ChatTemplateApplied = boolean | null;
 export type PrecisionMode = "fp32" | "tf32" | "fp16" | "bf16" | "fp8" | "mixed_bf16" | "mixed_fp16";
 export type QuantizationMode = "none" | "int8" | "int4" | "nf4" | "fp4" | "gptq" | "awq" | "hqq";
-export type ContractVersion = "1.0.0";
+export type ContractVersion = "1.0.0" | "1.0.1" | "1.1.0";
 export type DatasetFingerprint = string | null;
 export type Name = string;
 export type VersionRef = string | null;
@@ -20,7 +20,8 @@ export type WarnCount = number;
 export type GeneratedAt = string | null;
 export type JudgeModel = string | null;
 export type Measures = string;
-export type Name1 = "keyword_overlap" | "llm_judge" | "exact_match" | "pass_rate" | "custom";
+export type Name1 =
+  "keyword_overlap" | "llm_judge" | "exact_match" | "pass_rate" | "schema_conformance" | "content_fidelity" | "custom";
 export type ScoreThreshold = number | null;
 export type Algo = "sha256" | "sha256-ordered-exact-v1" | "blake3" | "none";
 export type Value = string | null;
@@ -28,10 +29,13 @@ export type Id = string;
 export type ProvenanceCaveat = string | null;
 export type ReportRef = string | null;
 export type AverageManualScore = number | null;
-export type AverageScore = number;
+export type AverageScore = number | null;
+export type AverageScoreUnavailableReason = string | null;
 export type ExamplesTested = number;
 export type FailedExamples = number;
+export type MeasuredExamples = number | null;
 export type PassRate = number | null;
+export type UnavailableExamples = number | null;
 export type WeakTags = string[];
 export type ArtifactRef = string | null;
 export type Model = string;
@@ -118,10 +122,13 @@ export interface HashRef {
 }
 export interface EvalSummary {
   average_manual_score?: AverageManualScore;
-  average_score: AverageScore;
+  average_score?: AverageScore;
+  average_score_unavailable_reason?: AverageScoreUnavailableReason;
   examples_tested: ExamplesTested;
   failed_examples?: FailedExamples;
+  measured_examples?: MeasuredExamples;
   pass_rate?: PassRate;
+  unavailable_examples?: UnavailableExamples;
   weak_tags?: WeakTags;
 }
 export interface EvalTarget {
