@@ -473,7 +473,9 @@ def publish_dataset_version(
     capture -> mint id -> save manifest -> save record, as ONE critical section under
     the version-store lock when rows are stored, so row-store GC can never prune the
     appended rows before the manifest that pins them is published. The record save is
-    the commit point. Returns ``(record, capture)``.
+    the commit point: when it fails, the manifest just written is removed again before
+    the error propagates, so a failed publication leaves no record-less manifest.
+    Returns ``(record, capture)``.
 
     Raises :class:`~corpus_studio.versions.store_lock.VersionStoreBusyError` (or its
     base :class:`~corpus_studio.versions.store_lock.VersionStoreLockError`) before
@@ -527,7 +529,19 @@ def publish_dataset_version(
         # record save is the commit point.
         if rows_stored:
             save_row_manifest(project, version_id, capture.row_ids)
-        save_version_record(project, record)
+        try:
+            save_version_record(project, record)
+        except BaseException:
+            # The commit point failed: withdraw the manifest (still under the lock) so no
+            # record-less manifest is left pinning the appended rows against GC. Only when
+            # the record really is absent, so a published record never loses its manifest.
+            # The original exception propagates unchanged.
+            if rows_stored and not record_path(project, version_id).exists():
+                try:
+                    manifest_path(project, version_id).unlink(missing_ok=True)
+                except OSError:
+                    pass  # best effort: never mask the original failure
+            raise
     return record, capture
 
 
