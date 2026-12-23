@@ -36,6 +36,11 @@ class WeightCard(BaseModel):
     before_score: float | None = None
     after_score: float | None = None
     delta: float | None = None
+    # Metric of each side's eval report (None when unknown). A delta across two different
+    # metrics is meaningless, so it is withheld and ``comparability_note`` says why.
+    before_metric: str | None = None
+    after_metric: str | None = None
+    comparability_note: str = ""
     provenance_note: str = ""
     created_at: str = ""
     updated_at: str = ""
@@ -56,9 +61,17 @@ def build_weight_card(
 
     before_score = before_report.average_score if before_report is not None else None
     after_score = after_report.average_score if after_report is not None else None
+    before_metric = _metric(before_report)
+    after_metric = _metric(after_report)
+    comparability_note = ""
+    if before_metric and after_metric and before_metric != after_metric:
+        comparability_note = (
+            f"Not comparable: the base was scored with metric '{before_metric}' and the trained "
+            f"model with metric '{after_metric}', so no before/after delta is shown."
+        )
     delta = (
         round(after_score - before_score, 2)
-        if before_score is not None and after_score is not None
+        if before_score is not None and after_score is not None and not comparability_note
         else None
     )
 
@@ -94,14 +107,27 @@ def build_weight_card(
         before_score=before_score,
         after_score=after_score,
         delta=delta,
+        before_metric=before_metric,
+        after_metric=after_metric,
+        comparability_note=comparability_note,
         provenance_note=provenance_note,
         created_at=getattr(artifact, "created_at", ""),
         updated_at=getattr(artifact, "updated_at", ""),
     )
 
 
+def _metric(report: Any) -> str | None:
+    """The report's ``metric`` when it is a non-empty string (reports are duck-typed here)."""
+    value = getattr(report, "metric", None) if report is not None else None
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def _score(value: float | None) -> str:
     return f"{value:.1f}" if value is not None else "—"
+
+
+def _metric_suffix(metric: str | None) -> str:
+    return f" ({_safe(metric)})" if metric else ""
 
 
 def render_weight_card_markdown(card: WeightCard) -> str:
@@ -133,6 +159,8 @@ def render_weight_card_markdown(card: WeightCard) -> str:
         ]
     if card.provenance_note:
         lines += ["", f"> ⚠ {_safe(card.provenance_note)}"]
+    if card.comparability_note:
+        lines += ["", f"> ⚠ {_safe(card.comparability_note)}"]
 
     lines += ["", "## Evaluation (before → after)", ""]
     if card.integrity != "ok":
@@ -140,8 +168,8 @@ def render_weight_card_markdown(card: WeightCard) -> str:
         lines += ["- Base: —", f"- Trained: — (scores withheld; integrity is {card.integrity})"]
     else:
         lines += [
-            f"- Base: {_score(card.before_score)}",
-            f"- Trained: {_score(card.after_score)}"
+            f"- Base: {_score(card.before_score)}{_metric_suffix(card.before_metric)}",
+            f"- Trained: {_score(card.after_score)}{_metric_suffix(card.after_metric)}"
             + (f" (Δ{card.delta:+.1f})" if card.delta is not None else ""),
         ]
 

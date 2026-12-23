@@ -37,6 +37,13 @@ def _format_target_modules(value: Any) -> str:
     return str(value) if value is not None else "?"
 
 
+def _count(value: Any) -> int:
+    """A non-negative int count from a report field, or 0 when absent or malformed (old reports)."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return 0
+
+
 def _evaluation_lines(evaluation: dict[str, Any] | None) -> list[str]:
     """Render the Evaluation section - honestly. No eval attached => 'Not evaluated' (null-with-reason),
     never a fabricated pass. When attached, report the metric + measured score + the exact decode, and
@@ -57,9 +64,32 @@ def _evaluation_lines(evaluation: dict[str, Any] | None) -> list[str]:
     settings = evaluation.get("run_settings") or {}
 
     lines = ["", "## Evaluation", "", f"- **Metric:** `{metric}`"]
-    if isinstance(average, (int, float)) and not isinstance(average, bool) and tested is not None:
+    unavailable = _count(evaluation.get("unavailable_examples"))
+    score = (
+        float(average)
+        if isinstance(average, (int, float)) and not isinstance(average, bool)
+        else None
+    )
+    tested_count = tested if isinstance(tested, int) and not isinstance(tested, bool) else None
+    if tested_count is not None and unavailable and unavailable >= tested_count:
+        # Nothing was measured: never print the report's placeholder average (0.00) as a score.
+        lines.append(
+            f"- **Score:** unavailable (0 of {tested_count} example(s) measured; "
+            f"{tested_count} unavailable)."
+        )
+    elif score is not None and tested_count is not None and unavailable:
+        # Unavailable examples (backend errors, unscorable rows) are outside the average's
+        # denominator, so state the measured coverage instead of implying all N were scored.
+        measured = tested_count - unavailable
+        measured_failed = max(0, _count(failed) - unavailable)
+        failed_note = f", {measured_failed} failed" if measured_failed else ""
+        lines.append(
+            f"- **Score:** {score:.2f} average over {measured} measured of {tested_count} "
+            f"example(s) ({unavailable} unavailable{failed_note})."
+        )
+    elif score is not None and tested is not None:
         failed_note = f" ({failed} failed)" if failed else ""
-        lines.append(f"- **Score:** {float(average):.2f} average over {tested} example(s){failed_note}.")
+        lines.append(f"- **Score:** {score:.2f} average over {tested} example(s){failed_note}.")
     else:
         # an unavailable score is null-with-reason, never a fabricated 0
         lines.append("- **Score:** unavailable (the report carries no average_score).")
