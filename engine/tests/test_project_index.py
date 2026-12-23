@@ -2,6 +2,8 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
+
 from typer.testing import CliRunner
 
 from corpus_studio.cli import app
@@ -297,6 +299,7 @@ def test_lifecycle_refreshes_an_existing_index_even_with_flag_unset(tmp_path: Pa
     assert {p["id"] for p in listed["projects"]} == {"keep"}  # no deleted ghost
 
 
+@pytest.mark.requires_symlinks
 def test_project_delete_refuses_a_symlinked_project_dir(tmp_path: Path):
     # A destructive op must not follow a symlink (rmtree would fail on it anyway; refuse cleanly).
     root = tmp_path / "projects"

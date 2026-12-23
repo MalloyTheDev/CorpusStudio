@@ -374,6 +374,7 @@ def test_tampered_state_file_fails_closed(tmp_path: Path) -> None:
     assert exc.value.reason == "external_change"
 
 
+@pytest.mark.requires_symlinks
 def test_symlink_member_is_refused(tmp_path: Path) -> None:
     _, kwargs, _ = _save(tmp_path)
     final = kwargs["final_dir"]

@@ -489,6 +489,7 @@ def test_training_success_rejects_bytes_not_bound_to_trainer_evidence(monkeypatc
     assert result.manifest.training_success_evidence is None
 
 
+@pytest.mark.requires_symlinks
 def test_training_runner_rejects_linked_output_root_before_invoking_trainer(
     tmp_path, monkeypatch
 ):

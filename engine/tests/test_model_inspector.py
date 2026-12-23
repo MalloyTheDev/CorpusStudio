@@ -767,16 +767,14 @@ def test_parsed_metadata_must_match_the_verified_inventory_digest(tmp_path: Path
         inspector._load_json(root, "config.json", expected_sha256="0" * 64)
 
 
+@pytest.mark.requires_symlinks
 def test_linked_files_and_directories_are_not_followed(tmp_path: Path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "secret.txt").write_text("secret", encoding="utf-8")
     root = _make_model(tmp_path / "model")
-    try:
-        os.symlink(outside / "secret.txt", root / "linked-file.txt")
-        os.symlink(outside, root / "linked-dir", target_is_directory=True)
-    except (OSError, NotImplementedError) as exc:
-        pytest.skip(f"symlink creation unavailable: {exc}")
+    os.symlink(outside / "secret.txt", root / "linked-file.txt")
+    os.symlink(outside, root / "linked-dir", target_is_directory=True)
 
     model = inspect_model(root, model_id="m", now=_fixed_now)
     linked = next(item for item in model.files if item.path == "linked-file.txt")
