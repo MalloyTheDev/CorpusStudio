@@ -38,6 +38,7 @@ Changes on `main` since October 3, 2026.
 - `new-project` reports an invalid project id as a single error line instead of a traceback. (#1011)
 - `platform-run` refuses a `--max-steps` value that differs from the schedule sealed in the RunPlan, before dispatch, on every variant, both in-process and with `--subprocess`. (#1010)
 - Training lanes (adapter SFT, full-parameter SFT, DPO, reward and on-policy RL) verify that the formatter identity sealed in the execution configuration matches the worker's renderer, and refuse a mismatch before dataset reads or worker imports. Existing sealed plans remain compatible. (#1031, issue #919)
+- An evaluation judge reply with no finite numeric score is now recorded as an unavailable `scorer_error` row instead of a measured 0. It increments `unavailable_examples` and is excluded from `average_score`. NaN and Infinity no longer produce a score, while finite out-of-range values such as 150 still clamp to 0-100. (#1024, issue #891)
 - `build-worker-wheel` checks for its setuptools build backend first and refuses with the install line instead of a traceback. `setuptools>=64` and `wheel>=0.43` are now declared in the `[dev]` extra. This affected Python 3.12 virtual environments on any platform, which no longer seed setuptools. (`8a86dcd`)
 
 ### Windows
