@@ -70,7 +70,7 @@ class OllamaBackend:
                     "options": self._options(request),
                 },
             )
-            text = payload.get("message", {}).get("content", "")
+            text = _ollama_chat_text(payload)
         else:
             payload = self._request_json(
                 "POST",
@@ -82,10 +82,10 @@ class OllamaBackend:
                     "options": self._options(request),
                 },
             )
-            text = payload.get("response", "")
+            text = _ollama_generate_text(payload)
 
         return BackendGenerateResponse(
-            text=str(text),
+            text=text,
             model_name=self.config.model_name,
             raw=payload,
         )
@@ -136,6 +136,26 @@ class OllamaBackend:
         if request.seed is not None:
             options["seed"] = request.seed  # ollama honors this; with temperature 0 the decode is greedy
         return options
+
+
+def _ollama_text_field(value: Any, field: str) -> str:
+    """Map a null content/response field to empty text. Other non-text values are unexpected."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"ollama {field} is not text")
+    return value
+
+
+def _ollama_chat_text(payload: dict[str, Any]) -> str:
+    message = payload.get("message")
+    if not isinstance(message, dict):
+        raise ValueError("ollama chat response is missing a message object")
+    return _ollama_text_field(message.get("content", ""), "message content")
+
+
+def _ollama_generate_text(payload: dict[str, Any]) -> str:
+    return _ollama_text_field(payload.get("response", ""), "response")
 
 
 def _join_url(base_url: str, path: str) -> str:
