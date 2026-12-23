@@ -99,10 +99,12 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
     from corpus_studio.platform.execution_config import (  # noqa: PLC0415
         ExecutionConfigurationError,
         verify_loader_policy_supported,
+        verify_sealed_formatter,
     )
 
     try:
         verify_loader_policy_supported(execution, lane="rollout")
+        verify_sealed_formatter(execution)
     except ExecutionConfigurationError as exc:
         raise RolloutWorkerError(str(exc)) from exc
 

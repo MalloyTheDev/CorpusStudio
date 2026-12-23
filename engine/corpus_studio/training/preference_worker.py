@@ -101,10 +101,12 @@ def run_preference(  # pragma: no cover - optional training-stack integration; p
     from corpus_studio.platform.execution_config import (  # noqa: PLC0415
         ExecutionConfigurationError,
         verify_loader_policy_supported,
+        verify_sealed_formatter,
     )
 
     try:
         verify_loader_policy_supported(execution, lane="preference")
+        verify_sealed_formatter(execution)
     except ExecutionConfigurationError as exc:
         raise PreferenceWorkerError(str(exc)) from exc
 
