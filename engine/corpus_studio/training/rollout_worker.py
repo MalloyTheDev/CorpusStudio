@@ -148,7 +148,9 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
         no_stage,
         prepare_sealed_attention,
         sealed_loader_view,
+        sealed_reward_loader_view,
         verify_sealed_adapter_precision,
+        verify_sealed_eval_quantized_storage,
     )
     from corpus_studio.training.trainer import (  # noqa: PLC0415
         SealedLaneDataRefusal,
@@ -220,39 +222,43 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
     # --- served reward model: the provenance-bound nf4 SEQ_CLS reward model (inference-only scorer) ---
     reward_source = execution.reward_source
     # The contract requires these for a served_reward_model; guard defensively (+ narrow for the worker).
-    if reward_source.reward_base_model is None or reward_source.reward_adapter_location is None:
+    if reward_source.reward_adapter_location is None:
         raise RolloutWorkerError(
-            "the served reward source must seal a reward_base_model + reward_adapter_location"
+            "the served reward source must seal reward_adapter_location"
         )
     reward_adapter_location = reward_source.reward_adapter_location
-    # The loader-policy check above admitted the served reward base only because it IS the policy's pinned
-    # base, so it is loaded at that pinned identity (tokenizer binding included) with the same sealed
+    reward_view = sealed_reward_loader_view(execution)
+    # Load the served reward tokenizer and base at their own pinned bindings with the lane's sealed
     # loader policy. The SDPA toggles and kernel probe run once, before the first model allocation.
-    reward_tokenizer = load_sealed_tokenizer(AutoTokenizer, view, stage=_stage)
+    reward_tokenizer = load_sealed_tokenizer(AutoTokenizer, reward_view, stage=_stage)
     if reward_tokenizer.pad_token_id is None:
         reward_tokenizer.pad_token = reward_tokenizer.eos_token
     prepare_sealed_attention(torch, view, stage=_stage)
     reward_base = load_sealed_model(
         AutoModelForSequenceClassification,
         torch,
-        view,
+        reward_view,
         stage=_stage,
         bitsandbytes_config_cls=BitsAndBytesConfig,
         label="served reward base",
         num_labels=1,
     )
     reward_base.config.pad_token_id = reward_tokenizer.pad_token_id
-    # Provenance integrity: the reward adapter ON DISK must match the sha256 the resolver pinned into
-    # reward_ref (bound from the reward run's admitted RunManifest). Verify before loading + trusting it.
+    # Provenance integrity: read adapter_model.safetensors (and adapter_config.json) once, verify
+    # their SHA-256 digests against the seal, and load PeftModel from a clean staging directory
+    # containing only those verified bytes so no TOCTOU swap can happen between hash and load.
     import hashlib as _hashlib  # noqa: PLC0415
+    import tempfile as _tempfile  # noqa: PLC0415
 
-    adapter_bytes_path = Path(reward_adapter_location) / "adapter_model.safetensors"
+    adapter_dir = Path(reward_adapter_location)
+    adapter_bytes_path = adapter_dir / "adapter_model.safetensors"
     if not adapter_bytes_path.is_file():
         raise RolloutWorkerError(
             f"the served reward adapter has no adapter_model.safetensors at "
             f"{reward_adapter_location!r}"
         )
-    observed_sha = _hashlib.sha256(adapter_bytes_path.read_bytes()).hexdigest()
+    adapter_weights_bytes = adapter_bytes_path.read_bytes()
+    observed_sha = _hashlib.sha256(adapter_weights_bytes).hexdigest()
     expected_sha = (
         reward_source.reward_ref.hash.value if reward_source.reward_ref.hash is not None else None
     )
@@ -261,8 +267,36 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
             "the served reward adapter bytes do not match the provenance-pinned reward_ref hash - refusing "
             "to score rollouts with an unverified reward model."
         )
-    reward_model = PeftModel.from_pretrained(reward_base, reward_adapter_location)
+    adapter_config_path = adapter_dir / "adapter_config.json"
+    adapter_config_bytes: bytes | None = None
+    if adapter_config_path.is_file():
+        adapter_config_bytes = adapter_config_path.read_bytes()
+    if reward_source.reward_adapter_config_sha256 is not None:
+        if adapter_config_bytes is None:
+            raise RolloutWorkerError(
+                f"the served reward adapter has no adapter_config.json at "
+                f"{reward_adapter_location!r}"
+            )
+        observed_cfg_sha = _hashlib.sha256(adapter_config_bytes).hexdigest()
+        if observed_cfg_sha != reward_source.reward_adapter_config_sha256:
+            raise RolloutWorkerError(
+                "the served reward adapter_config.json does not match the provenance-pinned "
+                "reward_adapter_config_sha256 - refusing to score rollouts with an unverified reward model."
+            )
+    with _tempfile.TemporaryDirectory(prefix="cs-verified-reward-adapter-") as staged_dir:
+        staged_root = Path(staged_dir)
+        (staged_root / "adapter_model.safetensors").write_bytes(adapter_weights_bytes)
+        if adapter_config_bytes is not None:
+            (staged_root / "adapter_config.json").write_bytes(adapter_config_bytes)
+        reward_model = PeftModel.from_pretrained(reward_base, str(staged_root))
     reward_model.eval()
+    verify_sealed_eval_quantized_storage(
+        reward_model,
+        torch,
+        reward_view,
+        stage=_stage,
+        label="served reward model",
+    )
     reward_backbone, reward_score_head = _seqcls_backbone_and_score_head(reward_model)
     reward_device = next(reward_model.parameters()).device
 

@@ -3407,6 +3407,18 @@
           ],
           "default": null
         },
+        "reward_adapter_config_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reward Adapter Config Sha256"
+        },
         "reward_adapter_location": {
           "anyOf": [
             {
@@ -3418,6 +3430,17 @@
           ],
           "default": null,
           "title": "Reward Adapter Location"
+        },
+        "reward_base_binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecutionInputBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "reward_base_model": {
           "anyOf": [
@@ -3433,6 +3456,17 @@
         },
         "reward_ref": {
           "$ref": "#/$defs/Ref"
+        },
+        "reward_tokenizer_binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecutionInputBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

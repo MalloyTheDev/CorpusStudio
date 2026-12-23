@@ -1744,6 +1744,87 @@ def reassert_trainable_precision(
     return tuple(sorted(restored))
 
 
+def verify_eval_quantized_model_state(
+    model: Any,
+    torch_module: Any,
+    config: TrainRunConfig,
+    *,
+    quantize: bool,
+    linear4bit_type: type[Any] | None = None,
+) -> None:
+    """Observe post-adapter placement and quantized storage/dequantization dtype for a frozen eval model.
+
+    Unlike verify_model_state_execution, this does not require trainable parameters
+    (requires_grad=True), so an inference-only served reward model can still have its nf4
+    storage type, dequantization dtype, and post-adapter placement verified against the seal."""
+
+    if config.execution_configuration_hash is None:
+        return
+    expected_map = config.device_map or {}
+    expected_device = _normalized_device(expected_map.get("", ""))
+    offload_deviations = _offload_hook_deviations(model, {"": expected_device})
+    if offload_deviations:
+        raise ExecutionPlacementDeviation(
+            "PLACEMENT_DEVIATION: post-adapter hidden offload or hook state: "
+            + ", ".join(offload_deviations[:5])
+        )
+    misplaced = [
+        name
+        for name, parameter in model.named_parameters()
+        if _normalized_device(parameter.device) != expected_device
+    ]
+    if misplaced:
+        preview = ", ".join(misplaced[:5])
+        raise ExecutionPlacementDeviation(
+            f"PLACEMENT_DEVIATION: post-adapter parameters are outside {expected_device}: {preview}"
+        )
+    misplaced_buffers = [
+        name for name, device in _buffer_devices(model) if device != expected_device
+    ]
+    if misplaced_buffers:
+        preview = ", ".join(misplaced_buffers[:5])
+        raise ExecutionPlacementDeviation(
+            f"PLACEMENT_DEVIATION: post-adapter buffers are outside {expected_device}: {preview}"
+        )
+    if quantize and (config.quantization_mode or "nf4") == "int8":
+        from bitsandbytes.nn import Linear8bitLt  # noqa: PLC0415
+
+        if not any(isinstance(module, Linear8bitLt) for module in model.modules()):
+            raise TrainerError("int8 execution loaded no Linear8bitLt modules")
+    elif quantize:
+        if linear4bit_type is None:
+            from bitsandbytes.nn import Linear4bit as BnbLinear4bit  # noqa: PLC0415
+
+            linear4bit_type = BnbLinear4bit
+        linear4bit = find_linear4bit_modules(model, linear4bit_type)
+        if not linear4bit:
+            raise TrainerError("4-bit execution loaded no Linear4bit modules")
+        quant_types = {
+            getattr(
+                getattr(getattr(module, "weight", None), "quant_state", None),
+                "quant_type",
+                None,
+            )
+            or getattr(getattr(module, "weight", None), "quant_type", None)
+            for module in linear4bit
+        }
+        expected_quantization = config.quantization_mode or "nf4"
+        if quant_types != {expected_quantization}:
+            raise TrainerError(
+                f"quantized storage deviation: observed {quant_types}, "
+                f"expected {expected_quantization}"
+            )
+        compute_dtypes = {getattr(module, "compute_dtype", None) for module in linear4bit}
+        if config.dequantization_dtype is None:
+            raise TrainerError("sealed quantized execution omitted its dequantization dtype")
+        expected_compute = _torch_dtype(torch_module, config.dequantization_dtype)
+        if compute_dtypes != {expected_compute}:
+            raise TrainerError(
+                f"dequantization dtype deviation: observed {compute_dtypes}, "
+                f"expected {expected_compute}"
+            )
+
+
 def verify_model_state_execution(
     model: Any,
     torch_module: Any,
