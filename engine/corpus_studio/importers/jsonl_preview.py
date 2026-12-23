@@ -3,7 +3,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from corpus_studio.importers.jsonl_importer import iter_jsonl
-from corpus_studio.validators.basic_validator import validate_jsonl_row
+from corpus_studio.validators.basic_validator import BuiltinRowValidator
 from corpus_studio.validators.results import ValidationIssue
 
 
@@ -29,6 +29,7 @@ def preview_jsonl_import(path: Path, schema_id: str) -> ImportPreviewReport:
         schema_id=schema_id,
         path=str(path),
     )
+    validate_row = BuiltinRowValidator(schema_id)  # the schema is loaded once, not per row
 
     for parsed in iter_jsonl(path):
         row_number = parsed.line_number
@@ -44,7 +45,7 @@ def preview_jsonl_import(path: Path, schema_id: str) -> ImportPreviewReport:
                 )
             ]
         else:
-            errors = validate_jsonl_row(parsed.value, schema_id, row_number)
+            errors = validate_row(parsed.value, row_number)
 
         if errors:
             report.failed_rows.append(

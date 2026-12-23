@@ -318,8 +318,29 @@ def validate_jsonl_row_against(
     return validate_example_fields_against(row, schema, row_number, path_root)
 
 
+class BuiltinRowValidator:
+    """Validates rows against one builtin schema id, loading that schema at most once.
+
+    Same results as calling :func:`validate_jsonl_row` per row, without re-reading and
+    re-parsing the schema file for every row. The schema is resolved lazily, on the first row
+    that is a JSON object, so a file with no object rows never loads it (an unknown id still
+    raises ``ValueError`` at that first object row, exactly as the per-row call does)."""
+
+    def __init__(self, schema_id: str) -> None:
+        self.schema_id = schema_id
+        self._schema: DatasetSchema | None = None
+
+    def __call__(self, row: Any, row_number: int | None = None) -> list[ValidationIssue]:
+        if not isinstance(row, dict):
+            return [_issue("Row must be a JSON object.", row_number)]
+        if self._schema is None:
+            self._schema = load_builtin_schema(self.schema_id)
+        return validate_example_fields_against(row, self._schema, row_number)
+
+
 def validate_jsonl_file(path: Path, schema_id: str) -> ValidationReport:
     report = ValidationReport(valid=True, schema_id=schema_id)
+    validate_row = BuiltinRowValidator(schema_id)
 
     for parsed in iter_jsonl(path):
         report.checked_rows += 1
@@ -328,7 +349,7 @@ def validate_jsonl_file(path: Path, schema_id: str) -> ValidationReport:
             report.errors.append(_issue(parsed.error, parsed.line_number))
             continue
 
-        report.errors.extend(validate_jsonl_row(parsed.value, schema_id, parsed.line_number))
+        report.errors.extend(validate_row(parsed.value, parsed.line_number))
 
     report.valid = len(report.errors) == 0
     return report
