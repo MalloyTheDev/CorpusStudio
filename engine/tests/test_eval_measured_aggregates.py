@@ -4,6 +4,8 @@ from corpus_studio.evaluation.benchmark import build_benchmark_report
 from corpus_studio.evaluation.reports import EvaluationExampleResult, EvaluationReport
 from corpus_studio.gates.basic_gates import eval_score_gate, regression_gate
 from corpus_studio.gates.models import GateStatus, GateThresholds
+from corpus_studio.gates.runner import run_training_run_gate
+from corpus_studio.training.run_registry import TrainingRunRecord
 from corpus_studio.reporting.dataset_card import (
     DatasetCardEvaluation,
     build_dataset_card,
@@ -69,6 +71,8 @@ def test_mostly_unavailable_model_is_not_best():
     assert by_model["A"].rank is None
     assert by_model["B"].rank == 1
     assert by_model["B"].measured_examples == 100
+    assert bench.score_spread is None
+    assert bench.score_spread_unavailable_reason == "fewer than two comparable models"
 
 
 def test_commonly_failed_excludes_unavailable_rows():
@@ -90,11 +94,59 @@ def test_eval_score_gate_blocks_when_average_is_unavailable():
     assert "unavailable" in result.observed
 
 
-def test_regression_gate_warns_when_average_is_unavailable():
+def test_tied_measured_counts_do_not_pick_alphabetically_last_reference():
+    # Same measured-row count, different measured ids. If the reference were the
+    # alphabetically last name, "zeta" would define the comparable set and "alpha"
+    # would be not_comparable. The documented tiebreak picks "alpha" instead.
+    alpha = EvaluationReport.from_results("d", "alpha", [_row("e1", 80.0)])
+    zeta = EvaluationReport.from_results("d", "zeta", [_row("e2", 99.0)])
+    bench = build_benchmark_report("d", [zeta, alpha])
+    by_model = {summary.model: summary for summary in bench.models}
+    assert by_model["alpha"].comparable is True
+    assert by_model["alpha"].rank == 1
+    assert by_model["zeta"].not_comparable is True
+    assert bench.best_model == "alpha"
+
+
+def test_regression_gate_blocks_when_after_average_is_unavailable():
     measured = EvaluationReport.from_results("d", "m", [_row("e1", 90.0)])
     missing = EvaluationReport.from_results("d", "m", [_row("e1", 0.0, "backend_error")])
     result = regression_gate(measured, missing, GateThresholds(), provenance_ok=True)
+    assert result.status == GateStatus.BLOCK
+    assert "no measured average_score" in result.message
+
+
+def test_training_run_gate_blocks_when_after_average_is_null():
+    before = EvaluationReport.from_results(
+        "d", "base-model", [_row("e1", 90.0)]
+    )
+    after = EvaluationReport.from_results(
+        "d", "trained-adapter", [_row("e1", 0.0, "backend_error")]
+    )
+    reports = {"before.json": before, "after.json": after}
+    record = TrainingRunRecord(
+        run_id="run-1",
+        created_at="t",
+        updated_at="t",
+        status="succeeded",
+        base_model="base-model",
+        before_eval_path="before.json",
+        after_eval_path="after.json",
+        after_eval_model="trained-adapter",
+    )
+    report = run_training_run_gate(record, lambda path: reports.get(path), GateThresholds())
+    assert after.average_score is None
+    assert report.overall_status == GateStatus.BLOCK
+    assert report.results[0].status == GateStatus.BLOCK
+
+
+def test_regression_gate_null_before_score_is_no_baseline():
+    missing = EvaluationReport.from_results("d", "m", [_row("e1", 0.0, "backend_error")])
+    measured = EvaluationReport.from_results("d", "m", [_row("e1", 90.0)])
+    result = regression_gate(missing, measured, GateThresholds(), provenance_ok=True)
+    assert result.status != GateStatus.PASS
     assert result.status == GateStatus.WARN
+    assert "no baseline" in result.message
 
 
 def test_dataset_card_renders_unavailable_average():

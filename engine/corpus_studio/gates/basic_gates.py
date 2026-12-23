@@ -251,22 +251,35 @@ def regression_gate(
         )
 
     metric_label = _metric_label(after.metric)
-    if before.average_score is None or after.average_score is None:
+    if after.average_score is None:
+        return GateResult(
+            gate_id="regression",
+            name="Training regression",
+            scope=scope,
+            status=GateStatus.BLOCK,
+            observed=f"after average_score={after.average_score!r}",
+            expected="the after-eval must have a measured average_score",
+            message=(
+                "Cannot promote: the after-eval has no measured average_score "
+                "(every row was unavailable)."
+            ),
+            repair="Re-run the trained-model evaluation so at least one row is measured, then re-link.",
+        )
+    if before.average_score is None:
+        # A null baseline is no baseline. It is not evidence of improvement, so
+        # this comparison must not pass.
         return GateResult(
             gate_id="regression",
             name="Training regression",
             scope=scope,
             status=GateStatus.WARN,
-            observed=(
-                f"before average_score={before.average_score!r}, "
-                f"after average_score={after.average_score!r}"
-            ),
-            expected="both evaluations must have a measured average_score",
+            observed=f"before average_score={before.average_score!r}",
+            expected="the baseline eval must have a measured average_score",
             message=(
-                "Cannot compare regression: one or both evaluations have no measured "
-                "average_score (every row was unavailable)."
+                "Cannot compare regression: the baseline eval has no measured "
+                "average_score, so there is no baseline and this is not an improvement."
             ),
-            repair="Re-run the evaluation so at least one row is measured, then re-link.",
+            repair="Re-run the baseline evaluation so at least one row is measured, then re-link.",
         )
     delta = round(after.average_score - before.average_score, 2)
     observed = (
