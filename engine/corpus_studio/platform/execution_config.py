@@ -25,6 +25,7 @@ from .contracts import (
     ResolvedFullFinetuneExecutionConfiguration,
     ResolvedPreferenceExecutionConfiguration,
     ResolvedRewardExecutionConfiguration,
+    normalize_reward_spec_hash_payload,
     ResolvedRolloutExecutionConfiguration,
     ResolvedPretrainingExecutionConfiguration,
     RunPlan,
@@ -285,9 +286,13 @@ def reward_execution_configuration_hash_for(
     config: ResolvedRewardExecutionConfiguration,
 ) -> str:
     """Seal a reward-model execution configuration exactly as the SFT/DPO siblings are sealed (canonical
-    JSON over every field but ``configuration_hash``). A separate function keeps the seals decoupled: the
+    JSON over every field but ``configuration_hash``). A separate function keeps the two seals decoupled: the
     byte-locked SFT seal can never be perturbed by a reward change."""
-    return canonical_sha256(config.model_dump(mode="json", exclude={"configuration_hash"}))
+    payload = config.model_dump(mode="json", exclude={"configuration_hash"})
+    reward_payload = payload.get("reward")
+    if isinstance(reward_payload, dict):
+        normalize_reward_spec_hash_payload(reward_payload)
+    return canonical_sha256(payload)
 
 
 def verify_reward_execution_configuration_hash(
