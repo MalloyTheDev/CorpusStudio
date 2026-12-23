@@ -205,8 +205,9 @@ per-item error isolation, and off-thread document opens.
   scoring, saved failure filters. The default automatic score is **keyword-overlap
   recall** (`metric: "keyword_overlap"`) — a lexical proxy, **not** a quality judgment.
   An opt-in **LLM-judge scorer** (`eval-run --judge-model …`, `metric: "llm_judge"`)
-  scores each answer 0–100 with a rationale, reusing the evaluator-only judge (provider
-  policy enforced; no judge configured ⇒ no cloud call). A deterministic
+  scores each answer 0-100 with a rationale, reusing the evaluator-only judge (provider
+  policy enforced; no judge configured => no cloud call). A judge reply with no finite
+  score is an unavailable `scorer_error` row, not a measured 0. A deterministic
   **schema-conformance scorer** (`eval-run --output-schema <schema-id>`,
   `metric: "schema_conformance"`) parses the model's answer as JSON and scores it against a
   builtin `DatasetSchema` (required-field presence / type match) — a structural check, not a
@@ -334,7 +335,9 @@ per-item error isolation, and off-thread document opens.
   then refuse pending/rejected/tampered/unsupported records before model loading. The built-in `trace` draft
   schema makes the ordinary desktop Writing Studio the authoring foundation. Legacy rows and the
   `<think>reasoning</think>answer` training renderer/no-think baseline remain compatible, and
-  `eval-run --reasoning` still scores only the final answer. Generated/imported reasoning remains
+  `eval-run --reasoning` scores only the final answer, including close-tag-only
+  output; an unclosed `<think>` block is a measured 0 (`reasoning_truncated`).
+  Generated/imported reasoning remains
   explicitly unverified. No dedicated graphical Trace Studio, tool executor, semantic correctness
   judge, or tool/process trainer is claimed. See [`TRACE_RECORDS.md`](TRACE_RECORDS.md).
 

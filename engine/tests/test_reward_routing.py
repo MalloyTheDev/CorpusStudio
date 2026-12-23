@@ -17,6 +17,7 @@ from corpus_studio.platform.contracts import (
     OptimizerStepLossEvidence,
     PreferenceRewardMarginEvidence,
     RewardExecutionEvidence,
+    RewardModelingSpec,
     RewardSuccessEvidence,
     TrainableStateChangeEvidence,
 )
@@ -32,7 +33,12 @@ from corpus_studio.platform.supervisor import (
 _A, _B, _C, _D = ("a" * 64, "b" * 64, "c" * 64, "d" * 64)
 
 
-def _success(steps: int = 3) -> RewardSuccessEvidence:
+def _success(
+    steps: int = 3,
+    *,
+    accuracy: float = 0.9,
+    pairs: int = 10,
+) -> RewardSuccessEvidence:
     execution = RewardExecutionEvidence(
         trainable_state=TrainableStateChangeEvidence(
             before_sha256=_A, after_sha256=_B, trainable_tensor_count=2,
@@ -60,13 +66,24 @@ def _success(steps: int = 3) -> RewardSuccessEvidence:
     return RewardSuccessEvidence(
         execution=execution, output_path_verified=True, adapter_bytes_verified=True,
         artifact_integrity_verified=True, adapter_safetensors_sha256=_A, adapter_config_sha256=_B,
-        heldout_pairwise_accuracy=0.9, heldout_pairs_evaluated=10,
+        heldout_pairwise_accuracy=accuracy, heldout_pairs_evaluated=pairs,
     )
 
 
-def _plan(max_steps: int = 3) -> SimpleNamespace:
+def _plan(
+    max_steps: int | None = 3,
+    *,
+    min_heldout_accuracy: float = 0.5,
+    min_heldout_pairs: int = 2,
+) -> SimpleNamespace:
     return SimpleNamespace(
-        resolved_reward_execution=SimpleNamespace(schedule=SimpleNamespace(max_steps=max_steps))
+        resolved_reward_execution=SimpleNamespace(
+            schedule=SimpleNamespace(max_steps=max_steps),
+            reward=RewardModelingSpec(
+                min_heldout_accuracy=min_heldout_accuracy,
+                min_heldout_pairs=min_heldout_pairs,
+            ),
+        )
     )
 
 
@@ -264,3 +281,138 @@ def test_reward_runner_refuses_a_changed_dataset_before_dispatch(monkeypatch, tm
     assert refused.value.taxonomy == FailureTaxonomy.UNSUPPORTED_CONFIGURATION
     assert refused.value.stage == StageMarker.dataset_verification
     assert ctx.payloads == []
+
+
+# --- #871: sealed reward promotion gate thresholds + backward-compatible hashing ----------------------
+
+
+def test_enforce_reward_promotion_gate_passes_strictly_above_defaults() -> None:
+    from corpus_studio.training.reward_worker import enforce_reward_promotion_gate
+
+    acc, pairs = enforce_reward_promotion_gate(
+        {"n": 2, "preference_accuracy": 0.51, "all_finite": True},
+        RewardModelingSpec(),
+    )
+    assert acc == pytest.approx(0.51)
+    assert pairs == 2
+
+
+@pytest.mark.parametrize(
+    "heldout,match",
+    [
+        (None, "no aggregate"),
+        ({"n": 4, "preference_accuracy": 0.9, "all_finite": False}, "non-finite margins"),
+        ({"n": None, "preference_accuracy": 0.9, "all_finite": True}, "invalid pair count"),
+        ({"n": 1, "preference_accuracy": 1.0, "all_finite": True}, "below the sealed minimum"),
+        ({"n": 4, "preference_accuracy": None, "all_finite": True}, "invalid accuracy"),
+        ({"n": 4, "preference_accuracy": 0.0, "all_finite": True}, "did not exceed"),
+        ({"n": 4, "preference_accuracy": 0.5, "all_finite": True}, "did not exceed"),
+        ({"n": 4, "preference_accuracy": float("nan"), "all_finite": True}, "did not exceed"),
+    ],
+)
+def test_enforce_reward_promotion_gate_refuses_below_threshold_or_null(
+    heldout: dict | None,
+    match: str,
+) -> None:
+    from corpus_studio.training.reward_worker import (
+        RewardWorkerError,
+        enforce_reward_promotion_gate,
+    )
+
+    with pytest.raises(RewardWorkerError, match=match):
+        enforce_reward_promotion_gate(heldout, RewardModelingSpec())
+
+
+def test_validate_reward_refuses_accuracy_at_or_below_sealed_threshold(monkeypatch) -> None:
+    monkeypatch.setattr(supervisor, "_reload_verify_adapter", lambda *a, **k: (True, None))
+    for bad_acc in (0.0, 0.5):
+        with pytest.raises(RunnerFailure, match="did not exceed the sealed minimum"):
+            validate_reward_success_evidence(
+                _plan(), _success(accuracy=bad_acc), [_adapter_artifact()], None
+            )
+    # Non-default higher threshold is respected
+    with pytest.raises(RunnerFailure, match="did not exceed the sealed minimum"):
+        validate_reward_success_evidence(
+            _plan(min_heldout_accuracy=0.75), _success(accuracy=0.75), [_adapter_artifact()], None
+        )
+
+
+def test_validate_reward_refuses_pair_count_below_sealed_minimum(monkeypatch) -> None:
+    monkeypatch.setattr(supervisor, "_reload_verify_adapter", lambda *a, **k: (True, None))
+    with pytest.raises(RunnerFailure, match="below the sealed minimum"):
+        validate_reward_success_evidence(
+            _plan(), _success(accuracy=1.0, pairs=1), [_adapter_artifact()], None
+        )
+    with pytest.raises(RunnerFailure, match="below the sealed minimum"):
+        validate_reward_success_evidence(
+            _plan(min_heldout_pairs=5), _success(accuracy=1.0, pairs=4), [_adapter_artifact()], None
+        )
+
+
+def test_committed_reward_bringup_plan_verifies_and_binds_as_grpo_source(tmp_path: Path) -> None:
+    import test_platform_planner as tpp
+    from corpus_studio.platform.contracts import RunPlan
+    from corpus_studio.platform.execution_config import (
+        reward_execution_configuration_hash_for,
+        verify_reward_execution_configuration_hash,
+    )
+    from corpus_studio.platform.planner import PlannerError, verify_run_plan_hash
+
+    bring = Path(__file__).resolve().parents[1] / "examples/wbg/runs/reward-bringup-qwen05b"
+    plan_path = bring / "reward-bringup.RunPlan.json"
+    manifest_path = bring / "runs/run-reward-sealed-0001/RunManifest.json"
+
+    committed_plan = RunPlan.model_validate_json(plan_path.read_bytes())
+    assert committed_plan.resolved_reward_execution is not None
+    assert verify_run_plan_hash(committed_plan)
+    assert verify_reward_execution_configuration_hash(committed_plan.resolved_reward_execution)
+
+    # Non-default threshold changes the configuration hash
+    bumped = committed_plan.resolved_reward_execution.model_copy(
+        update={
+            "reward": committed_plan.resolved_reward_execution.reward.model_copy(
+                update={"min_heldout_accuracy": 0.75}
+            )
+        }
+    )
+    assert reward_execution_configuration_hash_for(bumped) != committed_plan.resolved_reward_execution.configuration_hash
+
+    # Committed bring-up record (accuracy 1.0, 2 pairs) still binds as a GRPO reward source
+    rm_inputs = committed_plan.resolved_reward_execution.inputs
+    grpo = tpp._plan(
+        tpp._profile(cc_major=8),
+        tpp._report(),
+        task_type="grpo",
+        objective_id="grpo",
+        base_model=rm_inputs.model.location,
+        model_revision=rm_inputs.model.resolved_revision,
+        tokenizer_revision=rm_inputs.tokenizer.resolved_revision,
+        reward_source_manifest=str(manifest_path),
+        reward_source_plan=str(plan_path),
+    )
+    assert grpo.resolved_rollout_execution is not None
+    assert grpo.resolved_rollout_execution.reward_source.reward_ref.id.startswith("reward-adapter-")
+
+    # Tampered manifests with accuracy 0.0, 0.5, or 1 pair are refused fail-closed
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for patch_fields, match in [
+        ({"heldout_pairwise_accuracy": 0.0}, "did not exceed"),
+        ({"heldout_pairwise_accuracy": 0.5}, "did not exceed"),
+        ({"heldout_pairs_evaluated": 1}, "below the source plan's sealed minimum"),
+    ]:
+        bad_manifest = json.loads(json.dumps(raw))
+        bad_manifest["reward_success_evidence"].update(patch_fields)
+        bad_path = tmp_path / f"bad-{len(patch_fields)}-{next(iter(patch_fields.values()))}.json"
+        bad_path.write_text(json.dumps(bad_manifest), encoding="utf-8")
+        with pytest.raises(PlannerError, match=match):
+            tpp._plan(
+                tpp._profile(cc_major=8),
+                tpp._report(),
+                task_type="grpo",
+                objective_id="grpo",
+                base_model=rm_inputs.model.location,
+                model_revision=rm_inputs.model.resolved_revision,
+                tokenizer_revision=rm_inputs.tokenizer.resolved_revision,
+                reward_source_manifest=str(bad_path),
+                reward_source_plan=str(plan_path),
+            )

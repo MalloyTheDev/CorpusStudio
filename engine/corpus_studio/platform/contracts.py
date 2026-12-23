@@ -4149,6 +4149,19 @@ class PreferenceOptimizationSpec(ContractModel):
     average_log_prob: bool = True
 
 
+_DEFAULT_REWARD_MIN_HELDOUT_ACCURACY = 0.5
+_DEFAULT_REWARD_MIN_HELDOUT_PAIRS = 2
+
+
+def normalize_reward_spec_hash_payload(reward_payload: dict[str, Any]) -> None:
+    """Omit default reward promotion-gate fields from hash payloads so already-sealed plans keep
+    their historical hashes while non-default thresholds remain hash-sealed."""
+    if reward_payload.get("min_heldout_accuracy") == _DEFAULT_REWARD_MIN_HELDOUT_ACCURACY:
+        reward_payload.pop("min_heldout_accuracy", None)
+    if reward_payload.get("min_heldout_pairs") == _DEFAULT_REWARD_MIN_HELDOUT_PAIRS:
+        reward_payload.pop("min_heldout_pairs", None)
+
+
 class RewardModelingSpec(ContractModel):
     """The reward-model training shape for a PAIRWISE (Bradley-Terry) reward model - the sibling of
     :class:`PreferenceOptimizationSpec` for the ``reward_model`` execution variant. Kept off
@@ -4173,6 +4186,11 @@ class RewardModelingSpec(ContractModel):
     # The Bradley-Terry margin (0 = the plain chosen>rejected objective); a positive value demands a
     # minimum score gap between chosen and rejected.
     margin: float = Field(default=0.0, ge=0)
+    # Sealed promotion gate thresholds: held-out pairwise ranking accuracy must strictly exceed
+    # min_heldout_accuracy (0.5 is chance-level ranking and fails), and at least min_heldout_pairs
+    # held-out pairs must be evaluated.
+    min_heldout_accuracy: float = Field(default=0.5, ge=0.0, le=1.0)
+    min_heldout_pairs: int = Field(default=2, ge=1)
 
 
 class ResolvedRewardExecutionConfiguration(ContractModel):
@@ -5860,9 +5878,10 @@ class RunPlan(ContractModel):
                 raise ValueError("a resolved full-finetune execution requires an SFT RunPlan")
         reward = self.resolved_reward_execution
         if reward is not None:
-            expected_reward_hash = _canonical_contract_sha256(
-                reward.model_dump(mode="json", exclude={"configuration_hash"})
-            )
+            reward_dump = reward.model_dump(mode="json", exclude={"configuration_hash"})
+            if isinstance(reward_dump.get("reward"), dict):
+                normalize_reward_spec_hash_payload(reward_dump["reward"])
+            expected_reward_hash = _canonical_contract_sha256(reward_dump)
             if reward.configuration_hash != expected_reward_hash:
                 raise ValueError(
                     "resolved_reward_execution configuration_hash does not match its body"

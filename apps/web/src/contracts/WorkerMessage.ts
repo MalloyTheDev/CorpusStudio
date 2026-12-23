@@ -665,6 +665,8 @@ export type OutputLayout4 = "run_scoped_v1";
 export type Family = "pairwise";
 export type LossType1 = "bradley_terry";
 export type Margin = number;
+export type MinHeldoutAccuracy = number;
+export type MinHeldoutPairs = number;
 export type OutputDirection = "higher_is_better";
 export type ScorePooling = "last_token";
 export type RuntimeMode5 = "training" | "cpu_toy";
@@ -2163,6 +2165,8 @@ export interface RewardModelingSpec {
   family?: Family;
   loss_type?: LossType1;
   margin?: Margin;
+  min_heldout_accuracy?: MinHeldoutAccuracy;
+  min_heldout_pairs?: MinHeldoutPairs;
   output_direction?: OutputDirection;
   score_pooling?: ScorePooling;
 }

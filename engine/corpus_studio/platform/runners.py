@@ -952,10 +952,12 @@ def _admit_sealed_loader(
         ExecutionConfigurationError,
         verify_execution_non_dataset_inputs,
         verify_loader_policy_supported,
+        verify_sealed_formatter,
     )
 
     try:
         verify_loader_policy_supported(execution, lane=lane)
+        verify_sealed_formatter(execution)
         verify_execution_non_dataset_inputs(execution)
     except ExecutionConfigurationError as exc:
         raise RunnerFailure(

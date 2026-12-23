@@ -72,6 +72,7 @@ from corpus_studio.platform.contracts import (
     ResolvedRewardExecutionConfiguration,
     ResolvedRolloutExecutionConfiguration,
     RewardModelingSpec,
+    normalize_reward_spec_hash_payload,
     RewardSourceRef,
     RolloutSpec,
     ExperienceSource,
@@ -469,6 +470,11 @@ def run_plan_hash_payload(plan: RunPlan) -> dict[str, Any]:
     payload = plan.model_dump(mode="json", exclude={"plan_hash", "created_at"})
     if plan.physical_execution is None:
         payload.pop("physical_execution", None)
+    reward_exec = payload.get("resolved_reward_execution")
+    if isinstance(reward_exec, dict):
+        reward_spec = reward_exec.get("reward")
+        if isinstance(reward_spec, dict):
+            normalize_reward_spec_hash_payload(reward_spec)
     rollout_exec = payload.get("resolved_rollout_execution")
     if isinstance(rollout_exec, dict):
         stability = rollout_exec.get("stability")
@@ -1158,6 +1164,24 @@ def _resolve_reward_source(
     ):
         raise PlannerError(
             "the reward source RunManifest does not bind this exact RunPlan (plan_ref id/hash mismatch)"
+        )
+    ev = manifest.reward_success_evidence
+    min_pairs = reward_cfg.reward.min_heldout_pairs
+    min_acc = reward_cfg.reward.min_heldout_accuracy
+    if ev.heldout_pairs_evaluated is None or ev.heldout_pairs_evaluated < min_pairs:
+        raise PlannerError(
+            f"the reward source RunManifest evaluated {ev.heldout_pairs_evaluated} held-out pairs, "
+            f"below the source plan's sealed minimum ({min_pairs})"
+        )
+    if (
+        ev.heldout_pairwise_accuracy is None
+        or not math.isfinite(ev.heldout_pairwise_accuracy)
+        or ev.heldout_pairwise_accuracy <= min_acc
+    ):
+        raise PlannerError(
+            f"the reward source RunManifest held-out pairwise accuracy "
+            f"({ev.heldout_pairwise_accuracy}) did not exceed the source plan's sealed minimum "
+            f"({min_acc})"
         )
     try:
         adapter_location = str(
