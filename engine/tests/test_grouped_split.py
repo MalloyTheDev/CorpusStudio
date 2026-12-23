@@ -225,3 +225,117 @@ def test_cli_split_grouped_and_ungrouped(tmp_path: Path) -> None:
     assert data_grp["leakage"]["group_check_performed"] is True
     assert data_grp["leakage"]["leaked_group_keys_count"] == 0
     assert data_grp["split_manifest"]["assignment_digest"] == data_grp["assignment_digest"]
+
+
+def _row(text: str, **extra: object) -> dict[str, object]:
+    return {"instruction": text, "output": f"answer {text}", **extra}
+
+
+def test_rows_without_usable_group_key_are_counted_and_reported_by_the_gate() -> None:
+    train = [
+        _row("t1", group_id="g1"),
+        _row("t2"),  # missing key
+        _row("t3", group_id=None),  # null
+    ]
+    val = [
+        _row("v1", group_id="g2"),
+        _row("v2", group_id=""),  # empty
+        _row("v3", group_id="   "),  # whitespace-only
+    ]
+    test = [
+        _row("s1", group_id="g3"),
+        _row("s2", group_id={"nested": "g1"}),  # dict, refused by the splitter
+        _row("s3", group_id=["g1"]),  # list, refused by the splitter
+    ]
+
+    report = detect_split_leakage(train, val, test, group_by="group_id")
+    assert report.group_check_performed is True
+    assert report.rows_without_group_key == 6
+    assert report.leaked_group_keys_count == 0
+    assert "6 row(s) had no usable group key" in report.group_check_note
+    assert "not checked for group leakage" in report.group_check_note
+
+    gate = run_split_gate(train, val, test, group_by="group_id").results[0]
+    assert gate.status == GateStatus.PASS
+    assert "6 row(s) had no usable group key" in gate.message
+    assert "not checked for group leakage" in gate.message
+    assert "6 row(s) had no usable group key" in gate.observed
+    assert "not checked for group leakage" in gate.observed
+
+
+def test_rows_without_group_key_are_reported_when_the_gate_blocks() -> None:
+    train = [_row("t1", group_id="g1"), _row("t2")]
+    val = [_row("v1", group_id="g2")]
+    test = [_row("s1", group_id="g1"), _row("s2", group_id=None)]
+
+    report = detect_split_leakage(train, val, test, group_by="group_id")
+    assert report.rows_without_group_key == 2
+    gate = run_split_gate(train, val, test, group_by="group_id").results[0]
+    assert gate.status == GateStatus.BLOCK
+    assert "g1" in gate.message
+    assert "2 row(s) had no usable group key" in gate.message
+    assert "2 row(s) had no usable group key" in gate.observed
+
+
+def test_fully_keyed_splits_report_zero_rows_without_group_key() -> None:
+    train = [_row("t1", group_id="g1")]
+    val = [_row("v1", group_id="g2")]
+    test = [_row("s1", group_id="g3")]
+    report = detect_split_leakage(train, val, test, group_by="group_id")
+    assert report.rows_without_group_key == 0
+    assert report.group_check_note == "Checked group-key leakage on top-level field 'group_id'."
+    gate = run_split_gate(train, val, test, group_by="group_id").results[0]
+    assert "no usable group key" not in gate.message
+    assert "no usable group key" not in gate.observed
+    # Without group_by nothing is checked, so the count stays zero.
+    assert detect_split_leakage([_row("x")], [], []).rows_without_group_key == 0
+
+
+def test_whitespace_only_group_keys_are_not_checked() -> None:
+    train = [_row("t1", group_id="  ")]
+    test = [_row("s1", group_id="\t")]
+    report = detect_split_leakage(train, [], test, group_by="group_id")
+    assert report.rows_without_group_key == 2
+    assert report.leaked_group_keys_count == 0
+
+
+def test_int_and_string_group_keys_are_one_group() -> None:
+    # Intentional: keys are normalized with str(), matching the grouped splitter.
+    train = [_row("t1", group_id=1)]
+    test = [_row("s1", group_id="1")]
+    report = detect_split_leakage(train, [], test, group_by="group_id")
+    assert report.rows_without_group_key == 0
+    assert report.leaked_group_keys_count == 1
+    assert report.leaked_group_keys[0].group_value == "1"
+    assert report.leaked_group_keys[0].splits == ["test", "train"]
+
+
+def test_group_leakage_reports_total_group_rows() -> None:
+    train = [_row("t1", group_id="g1"), _row("t2", group_id="g1"), _row("t3", group_id="g1")]
+    test = [_row("s1", group_id="g1")]
+    report = detect_split_leakage(train, [], test, group_by="group_id")
+    leak = report.leaked_group_keys[0]
+    assert leak.group_row_count == 4
+    assert "row_count" not in leak.model_dump()
+    schema = type(leak).model_json_schema()
+    assert "total rows in this group across all splits" in (
+        schema["properties"]["group_row_count"]["description"].lower()
+    )
+
+
+@pytest.mark.parametrize("group_by", ["meta.group_id", "", "   "])
+def test_detect_split_leakage_refuses_dotted_or_blank_group_by(group_by: str) -> None:
+    with pytest.raises(ValueError, match="top-level fields only"):
+        detect_split_leakage([_row("t1")], [], [_row("s1")], group_by=group_by)
+
+
+def test_leaked_group_key_listing_is_capped_but_count_is_not() -> None:
+    from corpus_studio.splitters.leakage import SPLIT_LEAKAGE_SAMPLE_LIMIT
+
+    train = [_row(f"t{i}", group_id=f"g{i:03d}") for i in range(25)]
+    test = [_row(f"s{i}", group_id=f"g{i:03d}") for i in range(25)]
+    report = detect_split_leakage(train, [], test, group_by="group_id")
+    assert SPLIT_LEAKAGE_SAMPLE_LIMIT == 20
+    assert report.leaked_group_keys_count == 25
+    assert len(report.leaked_group_keys) == SPLIT_LEAKAGE_SAMPLE_LIMIT
+

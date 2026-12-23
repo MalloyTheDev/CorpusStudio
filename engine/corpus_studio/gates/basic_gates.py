@@ -128,9 +128,16 @@ def leakage_gate(report: SplitLeakageReport, scope: GateScope = GateScope.SPLIT)
                 + (f" (e.g. {group_samples})" if group_samples else "")
             )
         message = "; ".join(parts) + "."
+        if report.group_check_performed and report.rows_without_group_key:
+            message += " " + report.group_check_note
     observed = f"{leaked} row(s) shared across splits in {report.leaked_group_count} group(s)"
     if report.group_check_performed:
         observed += f"; {leaked_groups} group key(s) crossing splits on {report.group_key!r}"
+        if report.rows_without_group_key:
+            observed += (
+                f"; {report.rows_without_group_key} row(s) had no usable group key and "
+                "were not checked for group leakage"
+            )
     else:
         observed += "; group-key leakage not checked"
     return GateResult(
