@@ -5951,9 +5951,15 @@ class EvalMetric(ContractModel):
     """The scorer AND what it measures — so a number is never treated as quality without
     qualification (reports.EvaluationReport.metric honesty note)."""
 
-    name: Literal["keyword_overlap", "llm_judge", "exact_match", "pass_rate", "custom"] = (
-        "keyword_overlap"
-    )
+    name: Literal[
+        "keyword_overlap",
+        "llm_judge",
+        "exact_match",
+        "pass_rate",
+        "schema_conformance",
+        "content_fidelity",
+        "custom",
+    ] = "keyword_overlap"
     measures: str = ""
     judge_model: str | None = None
     score_threshold: float | None = None
@@ -5973,8 +5979,12 @@ class AsServed(ContractModel):
 
 class EvalSummary(ContractModel):
     examples_tested: int = Field(ge=0)
-    average_score: float
+    # Null when zero rows were measured; never a fabricated 0.0.
+    average_score: float | None = None
+    average_score_unavailable_reason: str | None = None
     failed_examples: int = Field(default=0, ge=0)
+    measured_examples: int | None = Field(default=None, ge=0)
+    unavailable_examples: int | None = Field(default=None, ge=0)
     pass_rate: float | None = Field(default=None, ge=0, le=1)
     weak_tags: list[str] = Field(default_factory=list)
     average_manual_score: float | None = None
@@ -5998,7 +6008,7 @@ class EvaluationResult(ContractModel):
     number is never presented as a quality signal without saying what produced it. Formalizes
     evaluation/reports.EvaluationReport + gates/models.GateReport."""
 
-    contract_version: CONTRACT_VERSION_LITERAL = "1.0.0"
+    contract_version: Literal["1.1.0"] = "1.1.0"
     eval_id: str = Field(min_length=1)
     generated_at: str | None = None
     target: EvalTarget
