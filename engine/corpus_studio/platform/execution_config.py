@@ -25,6 +25,7 @@ from .contracts import (
     ResolvedFullFinetuneExecutionConfiguration,
     ResolvedPreferenceExecutionConfiguration,
     ResolvedRewardExecutionConfiguration,
+    normalize_reward_spec_hash_payload,
     ResolvedRolloutExecutionConfiguration,
     ResolvedPretrainingExecutionConfiguration,
     RunPlan,
@@ -285,9 +286,13 @@ def reward_execution_configuration_hash_for(
     config: ResolvedRewardExecutionConfiguration,
 ) -> str:
     """Seal a reward-model execution configuration exactly as the SFT/DPO siblings are sealed (canonical
-    JSON over every field but ``configuration_hash``). A separate function keeps the seals decoupled: the
+    JSON over every field but ``configuration_hash``). A separate function keeps the two seals decoupled: the
     byte-locked SFT seal can never be perturbed by a reward change."""
-    return canonical_sha256(config.model_dump(mode="json", exclude={"configuration_hash"}))
+    payload = config.model_dump(mode="json", exclude={"configuration_hash"})
+    reward_payload = payload.get("reward")
+    if isinstance(reward_payload, dict):
+        normalize_reward_spec_hash_payload(reward_payload)
+    return canonical_sha256(payload)
 
 
 def verify_reward_execution_configuration_hash(
@@ -528,6 +533,42 @@ def rollout_formatter_identity() -> tuple[str, str]:
         ) from exc
     return formatter_id, canonical_sha256({"formatter_id": formatter_id, "sources": sources})
 
+
+
+FormatterLaneExecution = (
+    ResolvedExecutionConfiguration
+    | ResolvedPreferenceExecutionConfiguration
+    | ResolvedRewardExecutionConfiguration
+    | ResolvedRolloutExecutionConfiguration
+    | ResolvedFullFinetuneExecutionConfiguration
+)
+
+
+def verify_sealed_formatter(config: FormatterLaneExecution) -> tuple[str, str]:
+    """Verify that the sealed formatter identity matches this worker's renderer implementation.
+
+    Covers every formatter-bearing lane (adapter SFT, full-parameter SFT, DPO, reward, and
+    on-policy RL). Raises ExecutionConfigurationError fail-closed on any mismatch.
+    """
+    if isinstance(config, ResolvedRolloutExecutionConfiguration):
+        sealed = (config.experience.formatter_id, config.experience.formatter_sha256)
+        expected = rollout_formatter_identity()
+    elif isinstance(
+        config,
+        (ResolvedPreferenceExecutionConfiguration, ResolvedRewardExecutionConfiguration),
+    ):
+        sealed = (config.data.formatter_id, config.data.formatter_sha256)
+        expected = preference_formatter_identity()
+    else:
+        sealed = (config.data.formatter_id, config.data.formatter_sha256)
+        expected = formatter_identity(config.data.dataset_format)
+    if sealed != expected:
+        raise ExecutionConfigurationError(
+            "the sealed formatter identity does not match this worker implementation "
+            f"(sealed={sealed[0]!r}/{sealed[1][:12]}, "
+            f"expected={expected[0]!r}/{expected[1][:12]})"
+        )
+    return sealed
 
 def huggingface_input_ref(kind: str, repository: str, revision: str) -> Ref:
     digest = hashlib.sha256(
