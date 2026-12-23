@@ -57,4 +57,5 @@ Changes on `main` since October 3, 2026.
 - The required `web` check now always reports: the `web` workflow no longer uses a path filter, and it skips its build steps only when no web-related path changed. (#1012)
 - The security workflow gained a pip-audit job for the packaged engine's runtime dependencies, installed from the built wheel. (#1019)
 - The documented local gate now runs the same commands as the Linux CI job, including coverage. (#1010)
+- The `tauri-rust` CI job now runs `cargo test --locked`, so the Content-Security-Policy unit test added in #1014 runs in CI, and `apps/web/src-tauri/Cargo.toml` declares `rust-version = "1.92"`, matching the minimum declared by the `tauri` and `tauri-build` crates. (#1034)
 - Dependabot dependency bumps: #864, #869, #870, #949, #950, #951, #961, #964, #965, #966, #967, #968, #994, #995, #996, #1009, #1020, #1021, #1022, #1023.
