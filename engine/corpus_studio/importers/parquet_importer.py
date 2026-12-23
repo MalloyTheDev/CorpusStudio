@@ -16,6 +16,7 @@ callers get a clear ``ParquetSupportError`` (see ``corpus_studio.parquet_support
 from __future__ import annotations
 
 import json
+import math
 import os
 import stat
 import tempfile
@@ -56,6 +57,42 @@ def _match_output_mode(tmp_path: Path, output_path: Path) -> None:
     os.chmod(tmp_path, mode)
 
 
+def _non_finite_paths(value: Any, path: str) -> list[str]:
+    """Paths (``col``, ``col[2]``, ``col.field``) of every NaN / +-Infinity float in ``value``."""
+    if isinstance(value, float):
+        return [] if math.isfinite(value) else [path]
+    if isinstance(value, dict):
+        found: list[str] = []
+        for key, item in value.items():
+            found.extend(_non_finite_paths(item, f"{path}.{key}"))
+        return found
+    if isinstance(value, (list, tuple)):
+        found = []
+        for index, item in enumerate(value):
+            found.extend(_non_finite_paths(item, f"{path}[{index}]"))
+        return found
+    return []
+
+
+def _row_to_json(row: dict[str, Any], row_number: int) -> str:
+    """One staging JSONL line for ``row``, refusing values JSON cannot represent.
+
+    ``json.dumps`` would otherwise emit bare ``NaN`` / ``Infinity`` tokens, which are not
+    RFC 8259 JSON and which the engine's strict reader rejects later. ``row_number`` is
+    1-based and is only used in the error message."""
+    try:
+        return json.dumps(row, ensure_ascii=False, default=json_default, allow_nan=False)
+    except ValueError as exc:
+        paths = [p for key, item in row.items() for p in _non_finite_paths(item, str(key))]
+        if not paths:
+            raise
+        raise ValueError(
+            f"row {row_number} has a non-finite number (NaN or Infinity) in "
+            f"{', '.join(paths)}; JSON cannot represent it. Replace or drop those values "
+            "in the Parquet file and convert again."
+        ) from exc
+
+
 @dataclass(frozen=True)
 class ParquetConversion:
     """Result of converting a Parquet file to a staging JSONL."""
@@ -70,7 +107,9 @@ def convert_parquet_to_jsonl(input_path: Path, output_path: Path) -> ParquetConv
 
     Columns come from the Parquet schema (so an empty file still reports its
     columns). Values are written verbatim; the few non-JSON scalars a typed column
-    can hold (bytes / datetime / Decimal) are handled by ``json_default``. This only
+    can hold (bytes / datetime / Decimal) are handled by ``json_default``. A NaN or
+    infinite float has no JSON form, so the conversion is refused with a
+    ``ValueError`` naming the row and column instead of writing invalid JSON. This only
     reshapes Parquet → JSONL — schema validation is the import-preview's job, so a
     value that violates the target schema quarantines exactly like a JSONL row.
     Written atomically (unique temp file beside ``output_path``, then
@@ -90,7 +129,7 @@ def convert_parquet_to_jsonl(input_path: Path, output_path: Path) -> ParquetConv
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             for batch in parquet_file.iter_batches():
                 for row in batch.to_pylist():
-                    out.write(json.dumps(row, ensure_ascii=False, default=json_default) + "\n")
+                    out.write(_row_to_json(row, rows_converted + 1) + "\n")
                     rows_converted += 1
         _match_output_mode(tmp_path, output_path)
         os.replace(tmp_path, output_path)
