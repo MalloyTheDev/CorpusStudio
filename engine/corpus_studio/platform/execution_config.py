@@ -529,6 +529,42 @@ def rollout_formatter_identity() -> tuple[str, str]:
     return formatter_id, canonical_sha256({"formatter_id": formatter_id, "sources": sources})
 
 
+
+FormatterLaneExecution = (
+    ResolvedExecutionConfiguration
+    | ResolvedPreferenceExecutionConfiguration
+    | ResolvedRewardExecutionConfiguration
+    | ResolvedRolloutExecutionConfiguration
+    | ResolvedFullFinetuneExecutionConfiguration
+)
+
+
+def verify_sealed_formatter(config: FormatterLaneExecution) -> tuple[str, str]:
+    """Verify that the sealed formatter identity matches this worker's renderer implementation.
+
+    Covers every formatter-bearing lane (adapter SFT, full-parameter SFT, DPO, reward, and
+    on-policy RL). Raises ExecutionConfigurationError fail-closed on any mismatch.
+    """
+    if isinstance(config, ResolvedRolloutExecutionConfiguration):
+        sealed = (config.experience.formatter_id, config.experience.formatter_sha256)
+        expected = rollout_formatter_identity()
+    elif isinstance(
+        config,
+        (ResolvedPreferenceExecutionConfiguration, ResolvedRewardExecutionConfiguration),
+    ):
+        sealed = (config.data.formatter_id, config.data.formatter_sha256)
+        expected = preference_formatter_identity()
+    else:
+        sealed = (config.data.formatter_id, config.data.formatter_sha256)
+        expected = formatter_identity(config.data.dataset_format)
+    if sealed != expected:
+        raise ExecutionConfigurationError(
+            "the sealed formatter identity does not match this worker implementation "
+            f"(sealed={sealed[0]!r}/{sealed[1][:12]}, "
+            f"expected={expected[0]!r}/{expected[1][:12]})"
+        )
+    return sealed
+
 def huggingface_input_ref(kind: str, repository: str, revision: str) -> Ref:
     digest = hashlib.sha256(
         f"huggingface:{kind}:{repository}@{revision}".encode("utf-8")
