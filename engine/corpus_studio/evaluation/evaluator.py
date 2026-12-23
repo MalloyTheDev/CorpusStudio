@@ -12,7 +12,7 @@ from corpus_studio.evaluation.reports import (
 from corpus_studio.evaluation.scoring import score_text_overlap
 from corpus_studio.evaluation.scorers import KeywordOverlapScorer, Scorer
 from corpus_studio.model_backends.base import BackendGenerateRequest, ModelBackend
-from corpus_studio.model_backends.retry import BACKEND_ERROR_TYPES, format_backend_error
+from corpus_studio.model_backends.retry import format_backend_error
 
 
 class EvaluationRunConfig(BaseModel):
@@ -156,8 +156,9 @@ def _evaluate_example(
     active_scorer: Scorer,
     config: EvaluationRunConfig,
 ) -> EvaluationExampleResult:
-    """Evaluate one example, isolating any backend/scorer failure into a scored-0
-    result (never raising) so one bad row can't discard the whole run."""
+    """Evaluate one example, isolating any backend/scorer failure into an
+    unavailable row (never raising) so one bad row can't discard the whole run.
+    KeyboardInterrupt and SystemExit still propagate."""
     try:
         response = backend.generate(
             BackendGenerateRequest(
@@ -169,9 +170,10 @@ def _evaluate_example(
                 max_tokens=config.max_output_tokens,
             )
         )
-    except BACKEND_ERROR_TYPES as exc:
-        # Isolate one example's backend failure: record it as a scored-0
-        # failure so the run finishes and the rest of the dataset is scored.
+    except Exception as exc:
+        # Isolate one example's backend failure, including unexpected adapter
+        # shapes and in-process RuntimeError. Record the exception type so the
+        # run finishes and the rest of the dataset is scored.
         return EvaluationExampleResult(
             example_id=example.example_id,
             prompt=example.prompt,
@@ -211,14 +213,14 @@ def _evaluate_example(
 
     try:
         scored = active_scorer.score(example.prompt, example.expected_output, scoring_output)
-    except BACKEND_ERROR_TYPES as exc:
-        # BACKEND_ERROR_TYPES = (OSError, ValueError), so this also covers JSON decode
-        # errors (json.JSONDecodeError subclasses ValueError) from a judge response.
-        # Isolate a scorer failure (e.g. an LLM-judge backend outage or a judge reply
-        # with no finite score) to THIS row: the model output already succeeded, so keep
-        # it, record the row as unavailable (notes=scorer_error), and finish the rest of
-        # the run. One bad judge call must not discard the whole evaluation, and a judge
-        # that produced no score is not a measured 0. Mirrors the backend-error path.
+    except Exception as exc:
+        # Isolate a scorer failure (e.g. an LLM-judge backend outage, a judge reply
+        # with no finite score, or an unexpected scorer RuntimeError) to THIS row:
+        # the model output already succeeded, so keep it, record the row as
+        # unavailable (notes=scorer_error) with the exception type, and finish the
+        # rest of the run. One bad judge call must not discard the whole evaluation,
+        # and a judge that produced no score is not a measured 0. KeyboardInterrupt
+        # and SystemExit still propagate.
         return EvaluationExampleResult(
             example_id=example.example_id,
             prompt=example.prompt,
