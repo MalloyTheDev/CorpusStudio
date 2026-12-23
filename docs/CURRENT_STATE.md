@@ -334,7 +334,9 @@ per-item error isolation, and off-thread document opens.
   then refuse pending/rejected/tampered/unsupported records before model loading. The built-in `trace` draft
   schema makes the ordinary desktop Writing Studio the authoring foundation. Legacy rows and the
   `<think>reasoning</think>answer` training renderer/no-think baseline remain compatible, and
-  `eval-run --reasoning` still scores only the final answer. Generated/imported reasoning remains
+  `eval-run --reasoning` scores only the final answer, including close-tag-only
+  output; an unclosed `<think>` block is a measured 0 (`reasoning_truncated`).
+  Generated/imported reasoning remains
   explicitly unverified. No dedicated graphical Trace Studio, tool executor, semantic correctness
   judge, or tool/process trainer is claimed. See [`TRACE_RECORDS.md`](TRACE_RECORDS.md).
 
