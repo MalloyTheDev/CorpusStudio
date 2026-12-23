@@ -18,6 +18,7 @@ from corpus_studio.platform.contracts import (
     RolloutExecutionEvidence,
     RolloutStepEvidence,
     RolloutSuccessEvidence,
+    StabilityController,
     TrainableStateChangeEvidence,
 )
 from corpus_studio.platform.enums import FailureTaxonomy, StageMarker
@@ -32,7 +33,14 @@ from corpus_studio.platform.supervisor import (
 _A, _B, _C, _D = ("a" * 64, "b" * 64, "c" * 64, "d" * 64)
 
 
-def _success(steps: int = 3) -> RolloutSuccessEvidence:
+def _success(
+    steps: int = 3,
+    *,
+    baseline: float = 0.2,
+    policy: float = 0.7,
+    max_kl: float = 0.05,
+    kl_bound: float = 0.05,
+) -> RolloutSuccessEvidence:
     execution = RolloutExecutionEvidence(
         trainable_state=TrainableStateChangeEvidence(
             before_sha256=_A, after_sha256=_B, trainable_tensor_count=2,
@@ -62,15 +70,29 @@ def _success(steps: int = 3) -> RolloutSuccessEvidence:
     return RolloutSuccessEvidence(
         execution=execution, output_path_verified=True, adapter_bytes_verified=True,
         artifact_integrity_verified=True, adapter_safetensors_sha256=_A, adapter_config_sha256=_B,
-        heldout_prompts_evaluated=10, heldout_baseline_mean_reward=0.2,
-        heldout_policy_mean_reward=0.7, heldout_mean_reward_lift=0.5,
-        heldout_max_kl_to_reference=0.05, kl_bound=0.1,
+        heldout_prompts_evaluated=10, heldout_baseline_mean_reward=baseline,
+        heldout_policy_mean_reward=policy, heldout_mean_reward_lift=policy - baseline,
+        heldout_max_kl_to_reference=max_kl, kl_bound=kl_bound,
     )
 
 
-def _plan(max_steps: int = 3) -> SimpleNamespace:
+def _plan(
+    max_steps: int | None = 3,
+    *,
+    kl_coefficient: float = 0.05,
+    max_heldout_kl: float = 0.05,
+    min_heldout_reward_lift: float = 0.0,
+) -> SimpleNamespace:
     return SimpleNamespace(
-        resolved_rollout_execution=SimpleNamespace(schedule=SimpleNamespace(max_steps=max_steps))
+        resolved_rollout_execution=SimpleNamespace(
+            schedule=SimpleNamespace(max_steps=max_steps),
+            stability=StabilityController(
+                kl_coefficient=kl_coefficient,
+                clip_range=0.2,
+                max_heldout_kl=max_heldout_kl,
+                min_heldout_reward_lift=min_heldout_reward_lift,
+            ),
+        )
     )
 
 
@@ -259,3 +281,108 @@ def test_rollout_runner_refuses_a_changed_dataset_before_dispatch(monkeypatch, t
         RolloutRunner(memory_sampler=lambda: None).run(ctx)  # type: ignore[arg-type]
     assert refused.value.taxonomy == FailureTaxonomy.UNSUPPORTED_CONFIGURATION
     assert refused.value.stage == StageMarker.dataset_verification
+
+
+# --- #886: sealed rollout promotion gate + backward-compatible hashing -------------------------------
+
+
+def test_stability_controller_refuses_unimplemented_kl_target() -> None:
+    with pytest.raises(ValueError, match="kl_target is not supported"):
+        StabilityController(kl_coefficient=0.05, clip_range=0.2, kl_target=0.1)
+
+
+def test_enforce_rollout_promotion_gate_uses_sealed_bounds_not_kl_coefficient() -> None:
+    from corpus_studio.training.rollout_worker import (
+        RolloutWorkerError,
+        enforce_rollout_promotion_gate,
+    )
+
+    # Raising kl_coefficient does NOT loosen max_heldout_kl.
+    strict_stab = StabilityController(kl_coefficient=0.5, clip_range=0.2, max_heldout_kl=0.05)
+    lift, bound = enforce_rollout_promotion_gate(
+        policy_mean_reward=0.3, baseline_mean_reward=0.2, max_kl=0.05, stability=strict_stab
+    )
+    assert lift == pytest.approx(0.1)
+    assert bound == pytest.approx(0.05)
+
+    with pytest.raises(RolloutWorkerError, match="exceeded the sealed ceiling"):
+        enforce_rollout_promotion_gate(
+            policy_mean_reward=0.3, baseline_mean_reward=0.2, max_kl=0.06, stability=strict_stab
+        )
+
+    for bad_policy in (0.2, -0.5):
+        with pytest.raises(RolloutWorkerError, match="did not exceed the sealed held-out reward lift"):
+            enforce_rollout_promotion_gate(
+                policy_mean_reward=bad_policy,
+                baseline_mean_reward=0.2,
+                max_kl=0.01,
+                stability=strict_stab,
+            )
+
+
+def test_validate_rollout_refuses_non_positive_lift_and_unbound_kl(monkeypatch) -> None:
+    monkeypatch.setattr(supervisor, "_reload_verify_adapter", lambda *a, **k: (True, None))
+    # Negative lift
+    with pytest.raises(RunnerFailure, match="did not exceed the sealed minimum"):
+        validate_rollout_success_evidence(
+            _plan(), _success(baseline=0.9, policy=-5.0), [_adapter_artifact()], None
+        )
+    # Zero lift (strict > required)
+    with pytest.raises(RunnerFailure, match="did not exceed the sealed minimum"):
+        validate_rollout_success_evidence(
+            _plan(), _success(baseline=0.5, policy=0.5), [_adapter_artifact()], None
+        )
+    # Non-default min_heldout_reward_lift
+    with pytest.raises(RunnerFailure, match="did not exceed the sealed minimum"):
+        validate_rollout_success_evidence(
+            _plan(min_heldout_reward_lift=0.2),
+            _success(baseline=0.5, policy=0.7),
+            [_adapter_artifact()],
+            None,
+        )
+    # Proposed kl_bound does not match sealed max_heldout_kl
+    with pytest.raises(RunnerFailure, match="does not match the sealed max_heldout_kl"):
+        validate_rollout_success_evidence(
+            _plan(max_heldout_kl=0.05),
+            _success(max_kl=0.05, kl_bound=0.1),
+            [_adapter_artifact()],
+            None,
+        )
+    # Missing sealed stability fails closed
+    no_stab = SimpleNamespace(
+        resolved_rollout_execution=SimpleNamespace(schedule=SimpleNamespace(max_steps=3))
+    )
+    with pytest.raises(RunnerFailure, match="missing its sealed stability promotion gate"):
+        validate_rollout_success_evidence(no_stab, _success(), [_adapter_artifact()], None)
+
+
+def test_rollout_backward_compatible_hash_for_legacy_sealed_plan(tmp_path: Path) -> None:
+    from test_subprocess_variant_admission import _plan as _variant_plan
+
+    from corpus_studio.platform.contracts import RunPlan
+    from corpus_studio.platform.execution_config import (
+        rollout_execution_configuration_hash_for,
+        verify_rollout_execution_configuration_hash,
+    )
+    from corpus_studio.platform.planner import verify_run_plan_hash
+
+    sealed = _variant_plan("rollout", tmp_path)
+    raw = json.loads(sealed.model_dump_json())
+    # Strip the new fields to simulate a legacy sealed plan produced before #886
+    raw["resolved_rollout_execution"]["stability"].pop("max_heldout_kl", None)
+    raw["resolved_rollout_execution"]["stability"].pop("min_heldout_reward_lift", None)
+
+    legacy = RunPlan.model_validate(raw)
+    assert legacy.resolved_rollout_execution is not None
+    assert verify_run_plan_hash(legacy)
+    assert verify_rollout_execution_configuration_hash(legacy.resolved_rollout_execution)
+
+    # Non-default max_heldout_kl changes the configuration hash
+    bumped = legacy.resolved_rollout_execution.model_copy(
+        update={
+            "stability": legacy.resolved_rollout_execution.stability.model_copy(
+                update={"max_heldout_kl": 0.1}
+            )
+        }
+    )
+    assert rollout_execution_configuration_hash_for(bumped) != legacy.resolved_rollout_execution.configuration_hash

@@ -77,6 +77,7 @@ from corpus_studio.platform.contracts import (
     ExperienceSource,
     PolicyOptimizationSpec,
     StabilityController,
+    normalize_stability_controller_hash_payload,
     ResolvedPretrainingExecutionConfiguration,
     RunManifest,
     RunPlan,
@@ -468,6 +469,11 @@ def run_plan_hash_payload(plan: RunPlan) -> dict[str, Any]:
     payload = plan.model_dump(mode="json", exclude={"plan_hash", "created_at"})
     if plan.physical_execution is None:
         payload.pop("physical_execution", None)
+    rollout_exec = payload.get("resolved_rollout_execution")
+    if isinstance(rollout_exec, dict):
+        stability = rollout_exec.get("stability")
+        if isinstance(stability, dict):
+            normalize_stability_controller_hash_payload(stability)
     return payload
 
 

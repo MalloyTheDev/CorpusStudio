@@ -8552,6 +8552,18 @@
           ],
           "default": null,
           "title": "Kl Target"
+        },
+        "max_heldout_kl": {
+          "default": 0.05,
+          "exclusiveMinimum": 0.0,
+          "title": "Max Heldout Kl",
+          "type": "number"
+        },
+        "min_heldout_reward_lift": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Min Heldout Reward Lift",
+          "type": "number"
         }
       },
       "required": [

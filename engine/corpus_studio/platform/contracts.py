@@ -4373,6 +4373,22 @@ class RewardSourceRef(ContractModel):
         return self
 
 
+_DEFAULT_ROLLOUT_MAX_HELDOUT_KL = 0.05
+_DEFAULT_ROLLOUT_MIN_HELDOUT_REWARD_LIFT = 0.0
+
+
+def normalize_stability_controller_hash_payload(stability_payload: dict[str, Any]) -> None:
+    """Omit default rollout promotion-gate fields from hash payloads so already-sealed plans keep
+    their historical hashes while non-default thresholds remain hash-sealed."""
+    if stability_payload.get("max_heldout_kl") == _DEFAULT_ROLLOUT_MAX_HELDOUT_KL:
+        stability_payload.pop("max_heldout_kl", None)
+    if (
+        stability_payload.get("min_heldout_reward_lift")
+        == _DEFAULT_ROLLOUT_MIN_HELDOUT_REWARD_LIFT
+    ):
+        stability_payload.pop("min_heldout_reward_lift", None)
+
+
 class StabilityController(ContractModel):
     """The sealed on-policy stability controls (S5b) - the guardrails that keep an on-policy update from
     reward-hacking or collapsing. The KL-to-reference penalty anchors the policy to the frozen base; the
@@ -4385,6 +4401,18 @@ class StabilityController(ContractModel):
     entropy_bonus: float = Field(default=0.0, ge=0)
     advantage_normalization: bool = True
     clip_range: float = Field(gt=0)
+    # Explicit held-out promotion-gate bounds (never derived from kl_coefficient).
+    max_heldout_kl: float = Field(default=0.05, gt=0.0)
+    min_heldout_reward_lift: float = Field(default=0.0, ge=0.0)
+
+    @model_validator(mode="after")
+    def _refuse_unimplemented_kl_target(self) -> StabilityController:
+        if self.kl_target is not None:
+            raise ValueError(
+                "kl_target is not supported until an adaptive KL controller consumes it; "
+                "set max_heldout_kl to configure the held-out KL ceiling"
+            )
+        return self
 
 
 class PolicyOptimizationSpec(ContractModel):
@@ -5850,9 +5878,10 @@ class RunPlan(ContractModel):
                 raise ValueError("a resolved reward execution requires a reward-task RunPlan")
         rollout = self.resolved_rollout_execution
         if rollout is not None:
-            expected_rollout_hash = _canonical_contract_sha256(
-                rollout.model_dump(mode="json", exclude={"configuration_hash"})
-            )
+            rollout_dump = rollout.model_dump(mode="json", exclude={"configuration_hash"})
+            if isinstance(rollout_dump.get("stability"), dict):
+                normalize_stability_controller_hash_payload(rollout_dump["stability"])
+            expected_rollout_hash = _canonical_contract_sha256(rollout_dump)
             if rollout.configuration_hash != expected_rollout_hash:
                 raise ValueError(
                     "resolved_rollout_execution configuration_hash does not match its body"

@@ -175,7 +175,7 @@ def write_adapter_export(lane: str, out: Path, steps: int) -> Any:
             heldout_policy_mean_reward=0.7,
             heldout_mean_reward_lift=0.5,
             heldout_max_kl_to_reference=0.05,
-            kl_bound=0.1,
+            kl_bound=0.05,
             **digests,
         )
     raise ValueError(f"not an adapter lane: {lane}")

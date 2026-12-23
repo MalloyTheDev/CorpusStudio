@@ -19,6 +19,8 @@ plug into the same :class:`Runner` seam in a later slice.
 
 from __future__ import annotations
 
+import math
+
 import os
 import re
 import threading
@@ -792,6 +794,42 @@ def validate_rollout_success_evidence(
             "epoch-scheduled rollout admitted zero completed optimizer steps",
             taxonomy=FailureTaxonomy.OPTIMIZER_FAILURE,
             stage=StageMarker.optimizer_step,
+        )
+    stability = getattr(execution, "stability", None)
+    if stability is None or getattr(stability, "max_heldout_kl", None) is None:
+        raise RunnerFailure(
+            "resolved rollout execution is missing its sealed stability promotion gate",
+            taxonomy=FailureTaxonomy.UNSUPPORTED_CONFIGURATION,
+            stage=StageMarker.evaluation,
+        )
+    if (
+        not math.isfinite(proposed.heldout_mean_reward_lift)
+        or proposed.heldout_mean_reward_lift <= stability.min_heldout_reward_lift
+    ):
+        raise RunnerFailure(
+            f"held-out rollout reward lift ({proposed.heldout_mean_reward_lift}) did not exceed "
+            f"the sealed minimum ({stability.min_heldout_reward_lift})",
+            taxonomy=FailureTaxonomy.UPDATE_FAILURE,
+            stage=StageMarker.evaluation,
+        )
+    if not math.isfinite(proposed.kl_bound) or not math.isclose(
+        proposed.kl_bound, stability.max_heldout_kl, rel_tol=0.0, abs_tol=1e-12
+    ):
+        raise RunnerFailure(
+            f"proposed rollout kl_bound ({proposed.kl_bound}) does not match the sealed "
+            f"max_heldout_kl ({stability.max_heldout_kl})",
+            taxonomy=FailureTaxonomy.UPDATE_FAILURE,
+            stage=StageMarker.evaluation,
+        )
+    if (
+        not math.isfinite(proposed.heldout_max_kl_to_reference)
+        or proposed.heldout_max_kl_to_reference > stability.max_heldout_kl
+    ):
+        raise RunnerFailure(
+            f"held-out rollout max KL ({proposed.heldout_max_kl_to_reference}) exceeds the sealed "
+            f"max_heldout_kl ({stability.max_heldout_kl})",
+            taxonomy=FailureTaxonomy.UPDATE_FAILURE,
+            stage=StageMarker.evaluation,
         )
     adapter_artifact = next((item for item in produced if item.kind == "adapter"), None)
     if adapter_artifact is None:

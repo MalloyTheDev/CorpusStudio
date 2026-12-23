@@ -26,6 +26,8 @@ GPU run). Only the small pure helper is base-gate tested."""
 
 from __future__ import annotations
 
+import math
+
 import types
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -33,6 +35,7 @@ from typing import TYPE_CHECKING, Any, cast
 from corpus_studio.platform.contracts import (
     ResolvedRolloutExecutionConfiguration,
     RolloutSuccessEvidence,
+    StabilityController,
 )
 
 if TYPE_CHECKING:
@@ -409,18 +412,13 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
                 f"the held-out rollout evaluation refused the prompts: {exc}"
             ) from exc
 
-    # PROMOTION GATE: a non-improving RL bring-up is not a success - refuse a non-positive held-out lift.
-    lift = policy_reward["mean_reward"] - baseline_reward["mean_reward"]
-    if lift <= 0.0:
-        raise RolloutWorkerError(
-            f"the on-policy run did not improve held-out reward (policy {policy_reward['mean_reward']:.4f} "
-            f"vs reference {baseline_reward['mean_reward']:.4f}, lift {lift:.4f} <= 0); a non-improving "
-            f"rollout bring-up is not an admissible success."
-        )
-
-    # The KL bound is the sealed adaptive target when set, else the sealed penalty coefficient's implied
-    # ceiling; a success that exceeds it is refused by the RolloutSuccessEvidence validator (reward-hacking).
-    kl_bound = execution.stability.kl_target or max(execution.stability.kl_coefficient, 1e-3)
+    # PROMOTION GATE: enforce sealed held-out lift (> min_heldout_reward_lift) and KL ceiling (<= max_heldout_kl).
+    _lift, kl_bound = enforce_rollout_promotion_gate(
+        policy_mean_reward=policy_reward["mean_reward"],
+        baseline_mean_reward=baseline_reward["mean_reward"],
+        max_kl=max_kl,
+        stability=execution.stability,
+    )
     return RolloutRunResult(
         output_dir=str(out),
         success_evidence=build_rollout_success_evidence(
@@ -433,3 +431,36 @@ def run_rollout(  # pragma: no cover - optional training-stack integration; prov
             kl_bound=kl_bound,
         ),
     )
+
+
+def enforce_rollout_promotion_gate(
+    *,
+    policy_mean_reward: float | None,
+    baseline_mean_reward: float | None,
+    max_kl: float | None,
+    stability: StabilityController,
+) -> tuple[float, float]:
+    """Enforce the sealed rollout promotion gate (strict > lift, <= max_heldout_kl)."""
+    if (
+        policy_mean_reward is None
+        or baseline_mean_reward is None
+        or not math.isfinite(policy_mean_reward)
+        or not math.isfinite(baseline_mean_reward)
+    ):
+        raise RolloutWorkerError(
+            "the held-out rollout reward evaluation produced a non-finite reward; refusing promotion"
+        )
+    lift = policy_mean_reward - baseline_mean_reward
+    if not math.isfinite(lift) or lift <= stability.min_heldout_reward_lift:
+        raise RolloutWorkerError(
+            f"the on-policy run did not exceed the sealed held-out reward lift minimum "
+            f"(policy {policy_mean_reward:.4f} vs reference {baseline_mean_reward:.4f}, "
+            f"lift {lift:.4f} <= {stability.min_heldout_reward_lift:.4f}); "
+            "a non-improving rollout bring-up is not an admissible success."
+        )
+    if max_kl is None or not math.isfinite(max_kl) or max_kl > stability.max_heldout_kl:
+        raise RolloutWorkerError(
+            f"the on-policy run held-out max KL ({max_kl}) exceeded the sealed ceiling "
+            f"({stability.max_heldout_kl}); refusing promotion"
+        )
+    return lift, stability.max_heldout_kl
