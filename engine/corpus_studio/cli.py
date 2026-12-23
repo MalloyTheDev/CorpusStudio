@@ -6,7 +6,7 @@ import os
 import sqlite3
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any, Callable, Optional
 
 import typer
@@ -179,6 +179,32 @@ def _index_enabled() -> bool:
         "yes",
         "on",
     }
+
+
+def _write_deliverable_jsonl(rows: Iterable[dict[str, Any]], output_path: Path) -> None:
+    """Write ``rows`` as deterministic JSONL without writing through a multiply linked file.
+
+    Same bytes as :func:`write_jsonl`. When the output already has more than one hard
+    link it may be an alias of a project's ``examples.jsonl`` kept in another directory,
+    which no name check can tie back to the project (#873). Such an output is written to
+    a unique temp file beside it and swapped in with ``os.replace``, which replaces only
+    that directory entry and leaves the other links untouched. Any other output keeps the
+    plain write, so an output symlink still receives the rows in its target as before.
+    """
+    try:
+        multiply_linked = output_path.is_file() and output_path.stat().st_nlink > 1
+    except OSError:
+        multiply_linked = False
+    if not multiply_linked:
+        write_jsonl(rows, output_path)
+        return
+
+    from corpus_studio.storage.examples_writer import atomic_write_lines
+
+    atomic_write_lines(
+        output_path,
+        [json.dumps(row, ensure_ascii=False, sort_keys=True) for row in rows],
+    )
 
 
 def _exit_if_invalid(report: ValidationReport) -> None:
@@ -3561,6 +3587,20 @@ def import_convert(path: Path, output_path: Path):
     Parquet needs the optional ``[parquet]`` extra (a clear message if it's missing).
     """
     from corpus_studio.parquet_support import ParquetSupportError
+    from corpus_studio.storage.examples_writer import targets_examples_dataset
+
+    # Single-writer invariant (#873): import-convert writes a staging file at an arbitrary
+    # output path, so it must never target a project's examples.jsonl, whatever spelling or
+    # link the path uses. Only the sanctioned writers (examples-append, import-commit, ...)
+    # change examples.jsonl, under the writer lock, with validation and an undo version.
+    if targets_examples_dataset(output_path):
+        typer.echo(
+            "Refusing to write examples.jsonl: import-convert writes a staging file, not the "
+            "project's dataset. Choose a different output path (commit accepted rows with "
+            "import-commit or examples-append).",
+            err=True,
+        )
+        raise typer.Exit(code=2)
 
     try:
         if path.suffix.lower() == ".parquet":
@@ -6571,6 +6611,21 @@ def preference_export(
     ),
 ):
     """Export preference rows into a trainer-ready format (DPO/KTO/reward)."""
+    from corpus_studio.storage.examples_writer import targets_examples_dataset
+
+    # Single-writer invariant (#873): preference-export writes a deliverable at an arbitrary
+    # --output-path, so it must never target a project's examples.jsonl, whatever spelling
+    # or link the path uses. Only the sanctioned writers (examples-append, import-commit,
+    # ...) change examples.jsonl, under the writer lock, with validation and an undo version.
+    if targets_examples_dataset(output_path):
+        typer.echo(
+            "Refusing to write examples.jsonl: preference-export writes a training "
+            "deliverable, not the project's dataset. Choose a different --output-path "
+            "(author examples.jsonl with examples-append).",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
     report = validate_jsonl_file(input_path, "preference")
     _exit_if_invalid(report)
 
@@ -6600,7 +6655,7 @@ def preference_export(
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
 
-    write_jsonl(exported, output_path)
+    _write_deliverable_jsonl(exported, output_path)
     typer.echo(
         json.dumps(
             {
