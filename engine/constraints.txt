@@ -22,7 +22,7 @@ pydantic==2.14.4
 # changes, where the same bump reported 928 findings against the unpinned set.
 #
 # Bump intentionally, in its own PR, and re-run the gate.
-ruff==0.17.7
+ruff==0.17.8
 
 # Pin the full dependency set that CI resolves for pip install -e ".[dev]", so an upstream release
 # cannot change what CI installs without a reviewed change to this file (issue #1002). Typer 0.29.0
