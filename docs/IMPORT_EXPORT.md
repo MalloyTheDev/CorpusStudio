@@ -49,6 +49,17 @@ the rejected rows to `import_quarantine` for repair. The desktop app can review
 quarantined rows and retry a selected raw row by loading it back into Writing
 Studio.
 
+The engine rejects bare `NaN`, `Infinity`, `-Infinity` and numbers that overflow
+to infinity (for example `1e400`). Quoted strings such as `"NaN"` remain text.
+`examples-edit` refuses an invalid replacement before changing the dataset.
+`examples-list --json` reports existing malformed rows with a parse error and preview.
+
+`import-commit` uses the same physical line numbers and parse errors as
+`import-preview`. Valid rows can still be committed when another line is malformed.
+With `--quarantine`, each rejected entry records `row_number` and `issues`. A
+schema failure keeps the parsed `row`. A parse failure keeps the full line as
+`raw` without the line ending, replacing invalid UTF-8 bytes with U+FFFD.
+
 ### CSV / TSV import
 
 Corpus Studio stays **JSONL-canonical** — it authors, validates, gates, and exports

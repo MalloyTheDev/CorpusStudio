@@ -33,6 +33,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
+from corpus_studio.importers.jsonl_importer import parse_json_value
+
 EXAMPLES_FILENAME = "examples.jsonl"
 _LOCK_SUFFIX = ".lock"
 
@@ -221,8 +223,8 @@ def read_examples_page(
     for index, line in enumerate(window):
         row_number = start + index + 1
         try:
-            rows.append({"row_number": row_number, "example": json.loads(line)})
-        except json.JSONDecodeError as exc:
+            rows.append({"row_number": row_number, "example": parse_json_value(line)})
+        except ValueError as exc:
             rows.append(
                 {"row_number": row_number, "parse_error": str(exc), "raw_preview": line[:200]}
             )
@@ -256,7 +258,7 @@ def atomic_write_lines(path: Path, lines: list[str], *, errors: str = "strict") 
 def _rows_to_lines(rows: Iterable[Any]) -> list[str]:
     # ensure_ascii off keeps non-ASCII rows human-inspectable; dict insertion
     # order is preserved, so authored field order survives.
-    return [json.dumps(row, ensure_ascii=False) for row in rows]
+    return [json.dumps(row, ensure_ascii=False, allow_nan=False) for row in rows]
 
 
 def append_examples_locked(project_dir: Path | str, rows: list[Any]) -> int:

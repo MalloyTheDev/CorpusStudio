@@ -1,3 +1,4 @@
+import math
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -78,7 +79,10 @@ def _matches_scalar_type(field_type: str, value: Any) -> bool:
     if field_type == "integer":
         return isinstance(value, int) and not isinstance(value, bool)
     if field_type == "float":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
+        # Arbitrary-size integers need no conversion to float (which can itself overflow).
+        return (isinstance(value, int) and not isinstance(value, bool)) or (
+            isinstance(value, float) and math.isfinite(value)
+        )
     if field_type == "boolean":
         return isinstance(value, bool)
     if field_type == "list":
@@ -94,7 +98,7 @@ def _type_error_message(field_type: str) -> str:
     if field_type == "integer":
         return "Expected integer."
     if field_type == "float":
-        return "Expected number."
+        return "Expected finite number."
     if field_type == "boolean":
         return "Expected boolean."
     if field_type == "list":

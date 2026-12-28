@@ -136,7 +136,12 @@ if _HAVE_ORJSON:
 else:  # pragma: no cover - stdlib fallback path
 
     def _loads(line: str) -> Any:
-        return json.loads(line)
+        return _stdlib_loads(line)
+
+
+def parse_json_value(text: str) -> Any:
+    """Parse one value with the dataset reader's finite-number and integer precision rules."""
+    return _loads(text)
 
 
 @dataclass(frozen=True)
