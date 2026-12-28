@@ -22,6 +22,7 @@ from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, Field
 
+from corpus_studio.importers.jsonl_importer import parse_json_value
 from corpus_studio.model_backends.retry import RetryPolicy, call_with_retry
 from corpus_studio.schemas.base import DatasetSchema
 
@@ -99,7 +100,7 @@ def _get_json(
     def _do() -> Any:
         request = Request(url, headers={"User-Agent": "corpus-studio"})
         with resolved(request, timeout=30) as response:
-            return json.loads(response.read().decode("utf-8"))
+            return parse_json_value(response.read().decode("utf-8"))
 
     return call_with_retry(_do, retry_policy or RetryPolicy())
 

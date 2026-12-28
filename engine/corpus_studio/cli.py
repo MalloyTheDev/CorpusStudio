@@ -68,7 +68,7 @@ from corpus_studio.importers.hf_hub import (
     map_rows,
     suggest_mapping,
 )
-from corpus_studio.importers.jsonl_importer import read_jsonl
+from corpus_studio.importers.jsonl_importer import iter_jsonl, parse_json_value, read_jsonl
 from corpus_studio.importers.jsonl_preview import preview_jsonl_import
 from corpus_studio.importers.tabular_importer import convert_tabular_to_jsonl
 from corpus_studio.model_backends.base import BackendHealthReport, BackendModelListReport
@@ -4090,8 +4090,8 @@ def examples_edit(
             raise typer.Exit(code=1) from exc
     assert raw is not None
     try:
-        new_row = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        new_row = parse_json_value(raw)
+    except ValueError as exc:
         typer.echo(f"The replacement row is not valid JSON: {exc}", err=True)
         raise typer.Exit(code=1) from exc
 
@@ -4109,7 +4109,7 @@ def examples_edit(
         )
         raise typer.Exit(code=1)
 
-    new_line = json.dumps(new_row, ensure_ascii=False)
+    new_line = json.dumps(new_row, ensure_ascii=False, allow_nan=False)
 
     def _transform(existing: list[str]) -> list[str]:
         total = len(existing)
@@ -4339,23 +4339,35 @@ def import_commit(
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
 
+    accepted: list[Any] = []
+    rejected: list[dict[str, Any]] = []
     try:
-        rows = list(read_jsonl(from_file))
+        for parsed in iter_jsonl(from_file):
+            number = parsed.line_number
+            if parsed.error is not None:
+                # Preserve the full line for repair, without embedding invalid JSON in quarantine.
+                rejected.append(
+                    {
+                        "row_number": number,
+                        "issues": [parsed.error],
+                        "raw": parsed.raw.removesuffix("\n"),
+                    }
+                )
+                continue
+            issues = validate_jsonl_row_against(parsed.value, resolved_schema, number)
+            if issues:
+                rejected.append(
+                    {
+                        "row_number": number,
+                        "issues": [issue.message for issue in issues],
+                        "row": parsed.value,
+                    }
+                )
+            else:
+                accepted.append(parsed.value)
     except (OSError, ValueError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from exc
-
-    accepted: list[Any] = []
-    rejected: list[dict[str, Any]] = []
-    for number, row in enumerate(rows, start=1):
-        issues = validate_jsonl_row_against(row, resolved_schema, number)
-        if issues:
-            # Keep the original row so --quarantine can persist it for repair, not just the reasons.
-            rejected.append(
-                {"row_number": number, "issues": [issue.message for issue in issues], "row": row}
-            )
-        else:
-            accepted.append(row)
 
     version_id: Optional[str] = None
     if accepted:
@@ -4408,11 +4420,7 @@ def import_commit(
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S-%f")
         target = quarantine_dir / f"{from_file.stem}-{stamp}.jsonl"
         content = "\n".join(
-            json.dumps(
-                {"row_number": entry["row_number"], "issues": entry["issues"], "row": entry["row"]},
-                ensure_ascii=False,
-            )
-            for entry in rejected
+            json.dumps(entry, ensure_ascii=False, allow_nan=False) for entry in rejected
         )
         target.write_text(content + "\n", encoding="utf-8", newline="\n")
         quarantine_path = str(target)

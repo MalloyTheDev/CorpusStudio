@@ -161,7 +161,7 @@ def convert_tabular_to_jsonl(input_path: Path, output_path: Path) -> TabularConv
             for row in read_tabular(input_path):
                 if not columns:
                     columns = list(row.keys())
-                out.write(json.dumps(row, ensure_ascii=False) + "\n")
+                out.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
                 rows_converted += 1
         _match_output_mode(tmp_path, output_path)
         os.replace(tmp_path, output_path)
