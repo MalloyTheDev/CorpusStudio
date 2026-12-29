@@ -43,7 +43,8 @@ npm run build           # tsc + vite build (the CI-gated frontend build)
 npm test                # unit and component tests (Vitest; needs Node 22.22.2+ or 24.15+)
 npm run dev             # vite dev server on :1420
 
-# Desktop shell (needs the Rust toolchain + a WebView runtime):
+# Desktop shell (needs the pinned Rust 1.92.0 toolchain + a WebView runtime):
+# rustup reads rust-toolchain.toml at the repo root from this directory and from src-tauri.
 npm run tauri dev       # run the Tauri window
 npm run tauri build     # bundle the desktop app
 ```
